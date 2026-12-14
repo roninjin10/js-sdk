@@ -1,6 +1,6 @@
 import {
   registerShareCommand
-} from "./chunk-XG3TX4KJ.js";
+} from "./chunk-MDQABPPK.js";
 import "./chunk-W7NC74ZX.js";
 
 // src/share/register.ts
@@ -28,8 +28,8 @@ function registerConfiguredShareCommand(program) {
       { approveEmailInviteKey }
     ] = await Promise.all([
       import("./profiles-R4GBWFRO.js"),
-      import("./share-7FCCCRVH.js"),
-      import("./adapters-6MGV27V5.js"),
+      import("./share-65CIWSQV.js"),
+      import("./adapters-5LVZK4WP.js"),
       import("./invite-approval-GPZCWYDT.js")
     ]);
     const shareAuthority = createShareAuthorityAdapters({
@@ -55,4 +55,4 @@ function registerConfiguredShareCommand(program) {
 export {
   registerConfiguredShareCommand
 };
-//# sourceMappingURL=register-NENPQ7PH.js.map
+//# sourceMappingURL=register-NESLYD5D.js.map

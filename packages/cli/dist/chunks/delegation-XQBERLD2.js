@@ -2,7 +2,7 @@ import {
   issuedFailure,
   registerDelegationCommand,
   revokeIssuedDelegation
-} from "./chunk-X7ARX5LJ.js";
+} from "./chunk-NYGSHIDW.js";
 import "./chunk-GHRMMBVK.js";
 import "./chunk-FR4VQNIF.js";
 import "./chunk-CGKZ3QXJ.js";
@@ -13,4 +13,4 @@ export {
   registerDelegationCommand,
   revokeIssuedDelegation
 };
-//# sourceMappingURL=delegation-2UUVNU6U.js.map
+//# sourceMappingURL=delegation-XQBERLD2.js.map
