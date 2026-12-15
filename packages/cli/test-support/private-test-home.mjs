@@ -7,6 +7,7 @@
 // - The user service manager is out of reach: `systemctl --user` finds no session bus, so no test can stop, start or
 //   replace the account's running node service.
 // - The shared test bootstrap then refuses the real home, and arms the production origin guard, before any test loads.
+import { afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +27,8 @@ if (!hasPrivateHome()) {
   process.env.HOME = home;
   process.env.TC_HOME = home;
   process.env.USERPROFILE = home;
-  process.on("exit", () => rmSync(home, { recursive: true, force: true }));
+  // Runs once, after the last test file of the run.
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
 }
 
 const home = process.env.HOME;
