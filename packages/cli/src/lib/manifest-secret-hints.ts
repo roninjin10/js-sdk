@@ -62,8 +62,8 @@ export function secretsShorthandSnippet(parsed: { name?: string; scope?: string 
 export function prefixedVaultSecretsError(path: string, effectivePrefix: string, actions?: readonly string[]): CLIError {
   const parsed = parseVaultSecretPath(path);
   const guidance = parsed.name !== undefined
-    ? `Declare the secret in the manifest "secrets" block instead (${secretsShorthandSnippet(parsed, actions)}) and request it with \`${CLI_NAME} auth request --grant --manifest <manifest.json> --secrets-only\` ` +
-      `(which asks for that secret's own key), or set "skipPrefix": true on the entry if you need an explicit KV permission.`
+    ? `Declare the secret in the manifest "secrets" block instead (${secretsShorthandSnippet(parsed, actions)}) and request it with \`${CLI_NAME} auth request --grant --manifest <manifest.json> --secrets-only\`, ` +
+      `or set "skipPrefix": true on the entry if you need an explicit KV permission.`
     : `Set "skipPrefix": true on the entry (or "prefix": "" on the manifest) if you need an explicit secrets prefix permission, ` +
       `or declare named secrets in the manifest "secrets" block and request them with \`${CLI_NAME} auth request --grant --manifest <manifest.json> --secrets-only\`.`;
   return new CLIError(
@@ -89,8 +89,8 @@ async function readManifestText(source: string): Promise<string> {
 }
 
 /**
- * Advisory notice when a manifest's explicit `permissions` request decrypt on the whole default network next to a
- * named-secret read without using the `secrets` shorthand (which asks for that secret's own key instead).
+ * Advisory notice when a manifest's explicit `permissions` request decrypt on the default network next to a
+ * named-secret read without using the `secrets` shorthand.
  */
 export async function manifestBroadSecretDecryptNotice(source: string): Promise<string | undefined> {
   try {
@@ -154,8 +154,8 @@ export function broadSecretDecryptNoticeFromManifest(manifest: Record<string, un
   }
   const example = secretsShorthandSnippet(namedSecretRead, ["get"]);
   return (
-    `This manifest asks for decrypt on the entire default encryption network alongside a named secret read. ` +
+    `This manifest explicitly requests decrypt on the default encryption network alongside a named secret read. ` +
     `Use the manifest "secrets" block (${example}) with \`${CLI_NAME} auth request --grant --manifest <manifest.json> --secrets-only\` ` +
-    `so the owner approves decrypt on that secret's own key instead.`
+    `to declare the secret read and include decrypt on that secret's own key (an SDK \`id\` manifest requests decrypt on that secret's own key only; an \`app_id\` manifest requests both that secret's own key and the \`:default\` network).`
   );
 }

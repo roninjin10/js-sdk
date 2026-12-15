@@ -37,7 +37,7 @@ function extractManifestSnippet(hint: string): Record<string, unknown> {
 }
 
 describe("scopedSecretGrantHint (TC-4707)", () => {
-  test("get and del emit manifest secrets shorthand whose --secrets-only grant satisfies secretPermissionEntries", async () => {
+  test("get and del emit standalone valid manifest secrets shorthand whose --secrets-only grant satisfies secretPermissionEntries", async () => {
     for (const [action, name, scope] of [
       ["get", "API_KEY", "team"],
       ["get", "OPENAI_API_KEY", undefined],
@@ -48,9 +48,9 @@ describe("scopedSecretGrantHint (TC-4707)", () => {
       expect(hint).not.toContain("auth login");
 
       const snippet = extractManifestSnippet(hint);
-      const manifest = { app_id: "my.agent", name: "My Agent", ...snippet };
+      expect(snippet.app_id).toBe("<your-app-id>");
       const granted = await loadManifestPermissions(
-        `base64:${Buffer.from(JSON.stringify(manifest)).toString("base64")}`,
+        `base64:${Buffer.from(JSON.stringify(snippet)).toString("base64")}`,
         "agent",
         { allowLogicalSpaces: true, secrets: "only" },
       );

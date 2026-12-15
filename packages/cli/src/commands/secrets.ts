@@ -522,7 +522,7 @@ export function scopedSecretGrantHint(
     ...(options.scope ? { scope: options.scope } : {}),
     actions: [action],
   };
-  const snippet = JSON.stringify({ secrets: { [secretName]: spec } });
+  const snippet = JSON.stringify({ app_id: "<your-app-id>", secrets: { [secretName]: spec } });
   return `Name the secret in a manifest (${snippet}) and request it with: ${CLI_NAME} --profile ${profileName} auth request --grant --manifest <manifest.json> --secrets-only`;
 }
 

@@ -1,9 +1,9 @@
 import {
   loadCommand
-} from "./chunks/chunk-U2MLOGLJ.js";
+} from "./chunks/chunk-E6FC6PHQ.js";
 import {
   ProfileManager
-} from "./chunks/chunk-3DJ7NIIY.js";
+} from "./chunks/chunk-KJPTDTUH.js";
 import {
   handleError
 } from "./chunks/chunk-CGKZ3QXJ.js";

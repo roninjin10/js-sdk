@@ -1893,10 +1893,10 @@ describe("CLI secrets commands", () => {
     currentNode = makeFakeNode({ getResult: denied, listResult: denied, putResult: denied, deleteResult: denied });
 
     for (const [args, expectedHintParts] of [
-      [["secrets", "get", "OTHER_KEY", "--raw"], ['"secrets":', "auth request --grant --manifest <manifest.json> --secrets-only"]],
+      [["secrets", "get", "OTHER_KEY", "--raw"], ['"app_id":"<your-app-id>"', '"secrets":', "auth request --grant --manifest <manifest.json> --secrets-only"]],
       [["secrets", "list"], ["auth request --grant --cap tinycloud.kv:secrets:vault/secrets/:list"]],
       [["secrets", "put", "OTHER_KEY", "value"], ["auth request --grant --cap tinycloud.kv:secrets:vault/secrets/OTHER_KEY:put,get --cap tinycloud.encryption:encryption:", ":default/secrets/other_key:key.create,decrypt"]],
-      [["secrets", "delete", "OTHER_KEY"], ['"secrets":', "auth request --grant --manifest <manifest.json> --secrets-only"]],
+      [["secrets", "delete", "OTHER_KEY"], ['"app_id":"<your-app-id>"', '"secrets":', "auth request --grant --manifest <manifest.json> --secrets-only"]],
     ] as const) {
       resetRecorded();
       await runSecretsCommand([...args]);
@@ -1925,7 +1925,7 @@ describe("CLI secrets commands", () => {
       code: "PERMISSION_DENIED",
       exitCode: 5,
     });
-    expect(hint).toContain('{"secrets":{"KEY":{"scope":"team","actions":["get"]}}}');
+    expect(hint).toContain('{"app_id":"<your-app-id>","secrets":{"KEY":{"scope":"team","actions":["get"]}}}');
     expect(hint).toContain("auth request --grant --manifest <manifest.json> --secrets-only");
     expect(hint).not.toContain("auth login --method openkey");
     expect(getError.message).toContain("read or decrypt grant");

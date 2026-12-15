@@ -220,6 +220,8 @@ describe("broad default-network decrypt next to a named-secret read notice (TC-4
     expect(notice).toContain('{"secrets":{"API_KEY":{"scope":"team","actions":["get"]}}}');
     expect(notice).toContain("auth request --grant --manifest <manifest.json> --secrets-only");
     expect(notice).toContain("secret's own key");
+    expect(notice).toContain("`:default`");
+    expect(notice).not.toContain("own key instead");
   });
 
   test("detects expanded vault/wildcard read actions and still warns when per-secret decrypt sits beside broad :default decrypt", () => {
