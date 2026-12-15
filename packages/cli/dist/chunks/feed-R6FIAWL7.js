@@ -22,7 +22,7 @@ import {
 } from "./chunk-CYLQTP6E.js";
 import {
   registerFeedCommand
-} from "./chunk-6XOV7YQR.js";
+} from "./chunk-IGQ4RQR4.js";
 import {
   FEED_WATCH_SERVICE_NAMESPACE,
   assertAbsoluteCleanPath,
@@ -36,7 +36,7 @@ import {
   sanitizeServiceName,
   uninstallWatchService,
   validateServiceName
-} from "./chunk-LUWLI6RU.js";
+} from "./chunk-7AZ5PXMP.js";
 import {
   revokeIssuedDelegation
 } from "./chunk-X7ARX5LJ.js";
@@ -1473,4 +1473,4 @@ export {
   runFeedWatch,
   runFeedWithdraw
 };
-//# sourceMappingURL=feed-CTVDAOLX.js.map
+//# sourceMappingURL=feed-R6FIAWL7.js.map

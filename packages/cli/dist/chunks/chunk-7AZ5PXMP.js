@@ -447,7 +447,7 @@ function ensurePrivateLogFile(profileDir, logFile, home) {
   }
 }
 function defaultCommandRunner(argv) {
-  const result = spawnSync(argv[0], argv.slice(1), { encoding: "utf8" });
+  const result = spawnSync(argv[0], argv.slice(1), { encoding: "utf8", env: process.env });
   return {
     status: result.status,
     stdout: result.stdout ?? "",
@@ -781,4 +781,4 @@ export {
   legacyFeedServiceConflictNotice,
   getWatchServiceStatus
 };
-//# sourceMappingURL=chunk-LUWLI6RU.js.map
+//# sourceMappingURL=chunk-7AZ5PXMP.js.map

@@ -1,6 +1,6 @@
 import {
   loadCommand
-} from "./chunks/chunk-BQC7B2ZN.js";
+} from "./chunks/chunk-GTFJ5G2O.js";
 import {
   ProfileManager
 } from "./chunks/chunk-FR4VQNIF.js";
@@ -76,6 +76,7 @@ function resolveCommitHash() {
   try {
     return execSync("git rev-parse --short HEAD", {
       encoding: "utf-8",
+      env: process.env,
       stdio: ["pipe", "pipe", "pipe"]
     }).trim() || null;
   } catch {

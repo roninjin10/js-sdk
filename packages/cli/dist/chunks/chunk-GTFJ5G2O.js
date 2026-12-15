@@ -79,7 +79,7 @@ var COMMAND_LOADERS = {
     registerReplicaCommand(program);
   },
   courier: async (program) => {
-    const { registerCourierCommand } = await import("./courier-JRCXSOBB.js");
+    const { registerCourierCommand } = await import("./courier-IRZ754VA.js");
     registerCourierCommand(program);
   },
   space: async (program) => {
@@ -95,11 +95,11 @@ var COMMAND_LOADERS = {
     await registerConfiguredShareCommand(program);
   },
   node: async (program) => {
-    const { registerNodeCommand } = await import("./node-XV7N3JWS.js");
+    const { registerNodeCommand } = await import("./node-EWC2RPWU.js");
     registerNodeCommand(program);
   },
   setup: async (program) => {
-    const { registerSetupCommand } = await import("./setup-YOMNJTWY.js");
+    const { registerSetupCommand } = await import("./setup-QFNMFK5Z.js");
     registerSetupCommand(program);
   },
   profile: async (program) => {
@@ -135,7 +135,7 @@ var COMMAND_LOADERS = {
     registerSqlCommand(program);
   },
   feed: async (program) => {
-    const { registerFeedCommand } = await import("./feed-command-ZMXBQVTC.js");
+    const { registerFeedCommand } = await import("./feed-command-ITVWBNEK.js");
     registerFeedCommand(program);
   },
   duckdb: async (program) => {
@@ -171,7 +171,7 @@ var COMMAND_LOADERS = {
     registerBugReportCommand(program);
   },
   watch: async (program) => {
-    const { registerWatchCommand } = await import("./watch-IL5AWBMX.js");
+    const { registerWatchCommand } = await import("./watch-OSWW3B6M.js");
     registerWatchCommand(program);
   }
 };
@@ -211,4 +211,4 @@ export {
   TC_OPTIONS_BEFORE_COURIER,
   loadCommand
 };
-//# sourceMappingURL=chunk-BQC7B2ZN.js.map
+//# sourceMappingURL=chunk-GTFJ5G2O.js.map

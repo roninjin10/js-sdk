@@ -22,8 +22,8 @@ import {
   waitForNodeReady,
   writeLocalNodeState,
   writeNodeConfig
-} from "./chunk-EPBRJNQA.js";
-import "./chunk-LUWLI6RU.js";
+} from "./chunk-CDXIAWSA.js";
+import "./chunk-7AZ5PXMP.js";
 import "./chunk-HZQOPFYJ.js";
 import "./chunk-QM6N4F2M.js";
 import "./chunk-HSFUJ7DM.js";
@@ -795,4 +795,4 @@ export {
   registerSetupCommand,
   runSetupWorkflow
 };
-//# sourceMappingURL=setup-YOMNJTWY.js.map
+//# sourceMappingURL=setup-QFNMFK5Z.js.map
