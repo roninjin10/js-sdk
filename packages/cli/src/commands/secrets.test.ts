@@ -1905,8 +1905,12 @@ describe("CLI secrets commands", () => {
       expect(recorded.errors).toEqual([expect.objectContaining({
         code: "PERMISSION_DENIED",
         exitCode: 5,
-        metadata: { hint: expect.stringContaining("auth login --method openkey --paste --manifest") },
+        metadata: {
+          hint: expect.stringContaining("auth request --grant --manifest <manifest.json> --secrets-only"),
+        },
       })]);
+      expect((recorded.errors[0] as CLIErrorLike).metadata?.hint).toContain('"secrets":');
+      expect((recorded.errors[0] as CLIErrorLike).metadata?.hint).not.toContain("auth login --method openkey");
     }
   });
   test("names decrypt only when it is the sole missing headless read capability", async () => {
@@ -1916,11 +1920,14 @@ describe("CLI secrets commands", () => {
 
     await runSecretsCommand(["secrets", "get", "KEY", "--scope", "team", "--raw"]);
     const getError = recorded.errors[0] as CLIErrorLike;
+    const hint = getError.metadata?.hint;
     expect(getError).toMatchObject({
       code: "PERMISSION_DENIED",
       exitCode: 5,
-      metadata: { hint: expect.stringContaining("auth login --method openkey --paste --manifest") },
     });
+    expect(hint).toContain('{"secrets":{"KEY":{"scope":"team","actions":["get"]}}}');
+    expect(hint).toContain("auth request --grant --manifest <manifest.json> --secrets-only");
+    expect(hint).not.toContain("auth login --method openkey");
     expect(getError.message).toContain("read or decrypt grant");
     expect(getError.message).toContain('secret "KEY"');
     expect(getError.message).not.toContain("holds no grant");
