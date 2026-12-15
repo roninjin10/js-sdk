@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { defaultCommandRunner } from "./watch-service.js";
@@ -41,6 +42,16 @@ describe.skipIf(process.platform === "win32")("test home isolation", () => {
     } finally {
       delete process.env.TC_ISOLATION_PROBE;
     }
+  });
+
+  test("the preload and its static imports stay under 4 KB", () => {
+    // A larger file makes Bun read HOME before the preload sets it (test-support/process-environment.mjs).
+    const files = [
+      "../../test-support/private-test-home.mjs",
+      "../../test-support/process-environment.mjs",
+      "../../../operations/test-support/private-home.mjs",
+    ];
+    expect(files.filter((file) => statSync(new URL(file, import.meta.url)).size >= 4096)).toEqual([]);
   });
 
   const systemctl = Bun.which("systemctl");

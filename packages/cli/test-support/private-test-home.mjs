@@ -6,15 +6,17 @@
 //   last test file, so no test reads or writes the account's ~/.tinycloud, its node files or its service units.
 // - The user service manager is out of reach: there is no session bus address and XDG_RUNTIME_DIR is inside the test
 //   home, so `systemctl --user` reaches no running service manager and cannot stop, start or replace the account's node.
-// - The values are set in the process environment as well as in `process.env`: Bun's os.homedir() reads the process
-//   environment, so it returns the test home too. Bun 1.3 gives synchronous child processes the environment the run
-//   started with unless `env` is passed, so CLI code passes `env: process.env` (src/lib/test-home-isolation.test.ts).
+// - The values are set in the process environment as well as in `process.env` (./process-environment.mjs): Bun's
+//   os.homedir() reads the process environment, so it returns the test home too. Bun 1.3 gives synchronous child
+//   processes the environment the run started with unless `env` is passed, so CLI code passes `env: process.env`
+//   (src/lib/test-home-isolation.test.ts).
 // - The shared test bootstrap then refuses the real home, and arms the production origin guard, before any test loads.
 import { afterAll } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { assertPrivateTestEnvironment } from "../../operations/test-support/private-home.mjs";
+import { loadProcessEnvironment } from "./process-environment.mjs";
 
 function hasPrivateHome() {
   try {
@@ -23,31 +25,6 @@ function hasPrivateHome() {
   } catch {
     return false;
   }
-}
-
-/** libc setenv/unsetenv through bun:ffi, or null where the C library is not found. */
-async function loadProcessEnvironment() {
-  if (process.platform !== "linux" && process.platform !== "darwin") return null;
-  const { dlopen, ptr } = await import("bun:ffi");
-  const candidates = process.platform === "darwin"
-    ? ["libc.dylib", "/usr/lib/libSystem.B.dylib"]
-    : ["libc.so.6", "libc.so", "libc.musl-x86_64.so.1", "libc.musl-aarch64.so.1"];
-  for (const name of candidates) {
-    try {
-      const { symbols } = dlopen(name, {
-        setenv: { args: ["ptr", "ptr", "i32"], returns: "i32" },
-        unsetenv: { args: ["ptr"], returns: "i32" },
-      });
-      const cString = (value) => ptr(Buffer.from(`${value}\0`, "utf8"));
-      return {
-        set: (key, value) => symbols.setenv(cString(key), cString(value), 1) === 0,
-        unset: (key) => symbols.unsetenv(cString(key)) === 0,
-      };
-    } catch {
-      // Try the next name.
-    }
-  }
-  return null;
 }
 
 let home = process.env.HOME;
@@ -84,7 +61,7 @@ for (const key of removed) {
   environment?.unset(key);
 }
 
-if (homedir() !== home) {
+if (resolve(homedir()) !== resolve(home)) {
   throw new Error(
     `os.homedir() is ${homedir()}, not the test home. Run the tests through .github/scripts/run-private-tests.sh.`,
   );
