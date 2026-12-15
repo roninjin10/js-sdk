@@ -515,7 +515,7 @@ export async function loadManifestPermissions(
   }
 
   if (typeof manifest.id === "string") {
-    assertNoPrefixedVaultSecretEntries(manifest);
+    if (secrets !== "only") assertNoPrefixedVaultSecretEntries(manifest);
     // A secrets block that reads a secret also asks decrypt on that secret's own key, so the owner approves once.
     const ownerDid = secrets !== "exclude" && manifestReadsSecrets(manifest)
       ? await defaultSecretsOwner(profile, options.ownerDid)

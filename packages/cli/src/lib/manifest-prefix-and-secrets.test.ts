@@ -166,6 +166,44 @@ describe("vault/secrets paths in secrets space are never silently app-prefixed (
     );
     expect(withSkipPrefix[0]!.path).toBe("vault/secrets/scoped/team/API_KEY");
   });
+
+  test("id and app_id manifests both skip non-secret entries under secrets: \"only\" and refuse them otherwise", async () => {
+    const shared = {
+      app_id: "my.agent",
+      name: "My Agent",
+      space: "secrets",
+      permissions: [
+        { service: "tinycloud.kv", path: "vault/secrets/OTHER_KEY", actions: ["get"] },
+      ],
+      secrets: {
+        API_KEY: { scope: "team", actions: ["get"] },
+      },
+    };
+    const appOnly = await loadManifestPermissions(manifestSource(shared), "agent", {
+      allowLogicalSpaces: true,
+      secrets: "only",
+    });
+    const idOnly = await loadManifestPermissions(manifestSource({ id: "my.agent", ...shared }), "agent", {
+      allowLogicalSpaces: true,
+      secrets: "only",
+    });
+
+    expect(appOnly.some((entry) => entry.path === "vault/secrets/scoped/team/API_KEY")).toBe(true);
+    expect(idOnly.some((entry) => entry.path === "vault/secrets/scoped/team/API_KEY")).toBe(true);
+    expect(appOnly.some((entry) => entry.path.includes("OTHER_KEY"))).toBe(false);
+    expect(idOnly.some((entry) => entry.path.includes("OTHER_KEY"))).toBe(false);
+
+    for (const mode of ["include", "exclude"] as const) {
+      await expect(loadManifestPermissions(manifestSource(shared), "agent", {
+        allowLogicalSpaces: true,
+        secrets: mode,
+      })).rejects.toMatchObject({ code: "INVALID_MANIFEST" });
+      await expect(loadManifestPermissions(manifestSource({ id: "my.agent", ...shared }), "agent", {
+        allowLogicalSpaces: true,
+        secrets: mode,
+      })).rejects.toMatchObject({ code: "INVALID_MANIFEST" });
+    }
+  });
 });
 
 describe("broad default-network decrypt next to a named-secret read notice (TC-4707)", () => {
@@ -182,6 +220,39 @@ describe("broad default-network decrypt next to a named-secret read notice (TC-4
     expect(notice).toContain('{"secrets":{"API_KEY":{"scope":"team","actions":["get"]}}}');
     expect(notice).toContain("auth request --grant --manifest <manifest.json> --secrets-only");
     expect(notice).toContain("secret's own key");
+  });
+
+  test("detects expanded vault/wildcard read actions and still warns when per-secret decrypt sits beside broad :default decrypt", () => {
+    for (const [service, path, actions] of [
+      ["tinycloud.vault", "vault/secrets/API_KEY", ["tinycloud.vault/get"]],
+      ["tinycloud.vault", "secrets/scoped/team/API_KEY", ["head"]],
+      ["tinycloud.kv", "vault/secrets/API_KEY", ["*"]],
+      ["tinycloud.kv", "vault/secrets/API_KEY", ["tinycloud.kv/*"]],
+    ] as const) {
+      const notice = broadSecretDecryptNoticeFromManifest({
+        app_id: "my.agent",
+        space: "secrets",
+        permissions: [
+          { service, path, skipPrefix: true, actions: [...actions] },
+          { service: "tinycloud.encryption", path: `urn:tinycloud:encryption:${OWNER_DID}:default`, actions: ["decrypt"] },
+        ],
+      });
+      expect(notice).toBeDefined();
+      expect(notice).toContain("API_KEY");
+    }
+
+    // Broad :default decrypt alongside an exact per-secret decrypt still warns.
+    const mixedNotice = broadSecretDecryptNoticeFromManifest({
+      app_id: "my.agent",
+      space: "secrets",
+      permissions: [
+        { service: "tinycloud.kv", path: "vault/secrets/scoped/team/API_KEY", skipPrefix: true, actions: ["get"] },
+        { service: "tinycloud.encryption", path: `urn:tinycloud:encryption:${OWNER_DID}:default`, actions: ["decrypt"] },
+        { service: "tinycloud.encryption", path: `urn:tinycloud:encryption:${OWNER_DID}:default/secrets/scoped/team/api_key`, actions: ["decrypt"] },
+      ],
+    });
+    expect(mixedNotice).toBeDefined();
+    expect(mixedNotice).toContain('{"secrets":{"API_KEY":{"scope":"team","actions":["get"]}}}');
   });
 
   test("stays silent when using the secrets shorthand or an exact per-secret key decrypt", () => {

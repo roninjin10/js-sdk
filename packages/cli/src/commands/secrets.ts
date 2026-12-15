@@ -57,7 +57,7 @@ import { runProbeChild, type ProbeRequest } from "../lib/probe-child.js";
 import { runCommand, type CommandOutcome } from "../lib/run-command.js";
 import { safeInline } from "../output/safe-text.js";
 import { abortableSleep, DEFAULT_WAIT_TIMEOUT, parseWaitTimeout, runSecretsWait } from "../lib/secrets-wait.js";
-import { isBotHistoryScope, secretKeyResource, secretKeyResourceForVaultPath, isOverlongStoredScope, unreadableSecretNote } from "../lib/secret-keys.js";
+import { isBotHistoryScope, secretKeyPathForVaultPath, secretKeyResource, secretKeyResourceForVaultPath, isOverlongStoredScope, unreadableSecretNote } from "../lib/secret-keys.js";
 import { canonicalNetworkUrn } from "../lib/owner-did.js";
 import { migrateSecrets } from "@tinycloud/sdk-services/secrets/migrate";
 import { keyApprovalsLine, MOVE_APPROVAL_LEAD_BYTES, planKeyApprovals, type KeyApprovalPlan } from "../lib/key-approval-batches.js";
@@ -369,7 +369,16 @@ async function runSecretOperation<T>(params: {
   if (!canRequestOwnerPermissions(profile)) {
     return first;
   }
-  assertOwnerApprovalPossible(params.ctx.profile, profile, params.action, params.name, [], params.scopeOptions?.scope);
+  assertOwnerApprovalPossible(
+    params.ctx.profile,
+    profile,
+    params.action,
+    params.name,
+    [],
+    params.scopeOptions?.scope,
+    params.space,
+    secretEncryptionNetworkId(params.node, params.space),
+  );
 
   const requested = secretPermissionEntries({
     action: params.action,
@@ -404,6 +413,8 @@ function assertOwnerApprovalPossible(
   name?: string,
   missing: readonly Readonly<Record<string, unknown>>[] = [],
   scope?: string,
+  space?: string,
+  networkId?: string,
 ): void {
   if (profile.authMethod !== "openkey" || process.stdin.isTTY || process.stderr.isTTY) return;
   const command = `${CLI_NAME} secrets ${action === "del" ? "delete" : action}${name ? ` ${name}` : ""}`;
@@ -423,6 +434,9 @@ function assertOwnerApprovalPossible(
       hint: scopedSecretGrantHint(profileName, {
         ...(name === undefined ? {} : { name }),
         ...(scope === undefined ? {} : { scope }),
+        ...(space === undefined ? {} : { space }),
+        ...(networkId === undefined ? {} : { networkId }),
+        ...(profile.ownerDid === undefined ? {} : { ownerDid: profile.ownerDid }),
         action,
       }),
     },
@@ -431,14 +445,79 @@ function assertOwnerApprovalPossible(
 
 /**
  * Hint when a profile lacks a secret grant (`PERMISSION_DENIED`). `auth login --manifest` leaves manifest `secrets`
- * out, so secret grants are requested with `auth request --grant --manifest <manifest.json> --secrets-only`.
+ * out, so read/delete grants are requested with `auth request --grant --manifest <manifest.json> --secrets-only`,
+ * while `list` (directory prefix) and `put` (`kv/put,get` plus per-secret `key.create,decrypt`) emit exact `--cap`
+ * commands matching `secretPermissionEntries`.
  */
 export function scopedSecretGrantHint(
   profileName: string,
-  options: { name?: string; scope?: string; action?: SecretAction } = {},
+  options: {
+    name?: string;
+    scope?: string;
+    action?: SecretAction;
+    space?: string;
+    ownerDid?: string;
+    networkId?: string;
+  } = {},
 ): string {
-  const secretName = options.name && options.name.length > 0 ? options.name : "<NAME>";
   const action = options.action ?? "get";
+  const space = options.space ?? SECRETS_SPACE;
+
+  if (action === "list") {
+    const listPrefix = resolveSecretListPrefix(options.scope ? { scope: options.scope } : {});
+    return `Request a list grant with: ${CLI_NAME} --profile ${profileName} auth request --grant --cap tinycloud.kv:${space}:${listPrefix}:list`;
+  }
+
+  if (action === "put") {
+    const hasName = options.name !== undefined && options.name.length > 0;
+    const resolved = hasName
+      ? resolveSecretPath(options.name!, options.scope ? { scope: options.scope } : {})
+      : undefined;
+    const canonicalScope = resolved !== undefined
+      ? resolved.scope
+      : options.scope
+        ? canonicalizeSecretScope(options.scope)
+        : undefined;
+    const vaultPath = resolved !== undefined
+      ? resolved.permissionPaths.vault
+      : canonicalScope === undefined
+        ? "vault/secrets/<NAME>"
+        : `vault/secrets/scoped/${canonicalScope}/<NAME>`;
+    const networkId = options.networkId ??
+      (options.ownerDid ? `urn:tinycloud:encryption:${options.ownerDid.split("#")[0]}:default` : undefined);
+    let keyResource: string | undefined;
+    if (networkId !== undefined) {
+      if (networkId.endsWith(":default")) {
+        if (resolved !== undefined) {
+          keyResource = secretKeyResourceForVaultPath(networkId, vaultPath);
+        } else {
+          const placeholderKeyPath = canonicalScope === undefined
+            ? "secrets/<name>"
+            : `secrets/scoped/${canonicalScope}/<name>`;
+          keyResource = `${networkId}/${placeholderKeyPath}`;
+        }
+      }
+    } else if (resolved !== undefined) {
+      const keyPath = secretKeyPathForVaultPath(vaultPath);
+      if (keyPath !== undefined) {
+        keyResource = `urn:tinycloud:encryption:<OWNER_DID>:default/${keyPath}`;
+      }
+    } else {
+      const placeholderKeyPath = canonicalScope === undefined
+        ? "secrets/<name>"
+        : `secrets/scoped/${canonicalScope}/<name>`;
+      keyResource = `urn:tinycloud:encryption:<OWNER_DID>:default/${placeholderKeyPath}`;
+    }
+    const caps = [
+      `--cap tinycloud.kv:${space}:${vaultPath}:put,get`,
+      ...(keyResource === undefined
+        ? []
+        : [`--cap tinycloud.encryption:encryption:${keyResource}:key.create,decrypt`]),
+    ];
+    return `Request a write grant with: ${CLI_NAME} --profile ${profileName} auth request --grant ${caps.join(" ")}`;
+  }
+
+  const secretName = options.name && options.name.length > 0 ? options.name : "<NAME>";
   const spec: Record<string, unknown> = {
     ...(options.scope ? { scope: options.scope } : {}),
     actions: [action],
@@ -1214,6 +1293,17 @@ function secretKvAbility(action: SecretAction): SecretKvAbility {
   return SECRET_KV_ABILITIES[action];
 }
 
+function secretEncryptionNetworkId(node: TinyCloudNode | undefined, space: string | undefined): string | undefined {
+  if (!node) return undefined;
+  if ("getEncryptionNetworkIdForSpace" in node && typeof node.getEncryptionNetworkIdForSpace === "function") {
+    return node.getEncryptionNetworkIdForSpace(space ?? SECRETS_SPACE);
+  }
+  if ("getDefaultEncryptionNetworkId" in node && typeof node.getDefaultEncryptionNetworkId === "function") {
+    return node.getDefaultEncryptionNetworkId();
+  }
+  return undefined;
+}
+
 /**
  * What an owner approves for one secret command. A read decrypts with the secret's own key on the default network, and
  * with the network root on any other network. A write seals the value to the secret's own key: it asks to create that
@@ -1241,10 +1331,7 @@ export function secretPermissionEntries(params: {
   }];
   if (params.action !== "get" && !put) return permissions;
 
-  const networkId = "getEncryptionNetworkIdForSpace" in params.node &&
-    typeof params.node.getEncryptionNetworkIdForSpace === "function"
-    ? params.node.getEncryptionNetworkIdForSpace(params.space ?? SECRETS_SPACE)
-    : params.node.getDefaultEncryptionNetworkId();
+  const networkId = secretEncryptionNetworkId(params.node, params.space) ?? params.node.getDefaultEncryptionNetworkId();
   const key = networkId.endsWith(":default") ? secretKeyResourceForVaultPath(networkId, path) : undefined;
   if (params.action === "get") {
     permissions.push({

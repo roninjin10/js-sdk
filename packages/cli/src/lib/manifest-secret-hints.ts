@@ -8,7 +8,6 @@ import { ExitCode } from "../config/constants.js";
 import { fileExists } from "../config/storage.js";
 import { CLIError } from "../output/errors.js";
 import { SHARE_PUBLISHING_MANIFEST, SHARE_PUBLISHING_MANIFEST_REF } from "../share/publishing-manifest.js";
-import { isSecretsKeyResource } from "./raw-encryption.js";
 
 const DEFAULT_NETWORK_ROOT_RE = /^urn:tinycloud:encryption:did:pkh:eip155:\d+:0x[0-9a-fA-F]{40}:default$/;
 
@@ -62,12 +61,14 @@ export function secretsShorthandSnippet(parsed: { name?: string; scope?: string 
 
 export function prefixedVaultSecretsError(path: string, effectivePrefix: string, actions?: readonly string[]): CLIError {
   const parsed = parseVaultSecretPath(path);
-  const example = secretsShorthandSnippet(parsed, actions);
+  const guidance = parsed.name !== undefined
+    ? `Declare the secret in the manifest "secrets" block instead (${secretsShorthandSnippet(parsed, actions)}) and request it with \`${CLI_NAME} auth request --grant --manifest <manifest.json> --secrets-only\` ` +
+      `(which asks for that secret's own key), or set "skipPrefix": true on the entry if you need an explicit KV permission.`
+    : `Set "skipPrefix": true on the entry (or "prefix": "" on the manifest) if you need an explicit secrets prefix permission, ` +
+      `or declare named secrets in the manifest "secrets" block and request them with \`${CLI_NAME} auth request --grant --manifest <manifest.json> --secrets-only\`.`;
   return new CLIError(
     "INVALID_MANIFEST",
-    `Manifest permission path ${JSON.stringify(path)} in the secrets space would be prefixed with ${JSON.stringify(`${effectivePrefix}/`)}, which cannot match any secret. ` +
-      `Declare the secret in the manifest "secrets" block instead (${example}) and request it with \`${CLI_NAME} auth request --grant --manifest <manifest.json> --secrets-only\` ` +
-      `(which asks for that secret's own key), or set "skipPrefix": true on the entry if you need an explicit KV permission.`,
+    `Manifest permission path ${JSON.stringify(path)} in the secrets space would be prefixed with ${JSON.stringify(`${effectivePrefix}/`)}, which cannot match any secret. ${guidance}`,
     ExitCode.USAGE_ERROR,
   );
 }
@@ -100,11 +101,17 @@ export async function manifestBroadSecretDecryptNotice(source: string): Promise<
   }
 }
 
+function isSecretReadAction(action: string): boolean {
+  if (action === "*" || action.endsWith("/*")) return true;
+  const slash = action.lastIndexOf("/");
+  const short = slash === -1 ? action : action.slice(slash + 1);
+  return short === "get" || short === "read" || short === "head";
+}
+
 export function broadSecretDecryptNoticeFromManifest(manifest: Record<string, unknown>): string | undefined {
   if (!Array.isArray(manifest.permissions)) return undefined;
   const manifestSpace = typeof manifest.space === "string" ? manifest.space : "applications";
   let hasBroadDefaultDecrypt = false;
-  let hasExactSecretKeyDecrypt = false;
   let namedSecretRead: { name: string; scope?: string } | undefined;
 
   for (const raw of manifest.permissions) {
@@ -116,21 +123,25 @@ export function broadSecretDecryptNoticeFromManifest(manifest: Record<string, un
     const rawActions = Array.isArray(entry.actions) ? entry.actions.map(String) : [];
     const actions = expandActionShortNames(service, rawActions);
 
-    if (service === ENCRYPTION_PERMISSION_SERVICE && actions.some((action) => action.endsWith("/decrypt"))) {
+    if (
+      service === ENCRYPTION_PERMISSION_SERVICE &&
+      actions.some((action) => action.endsWith("/decrypt") || action.endsWith("/*") || action === "*")
+    ) {
       const entrySpace = typeof entry.space === "string" ? entry.space : manifestSpace;
       if (DEFAULT_NETWORK_ROOT_RE.test(path) || (path === "" && entrySpace === "default")) {
         hasBroadDefaultDecrypt = true;
-      } else if (isSecretsKeyResource(path)) {
-        hasExactSecretKeyDecrypt = true;
       }
       continue;
     }
 
     if (service === "tinycloud.kv" || service === "tinycloud.vault") {
       const entrySpace = typeof entry.space === "string" ? entry.space : manifestSpace;
-      const reads = rawActions.some((action) => action === "read" || action === "get" || action === "tinycloud.kv/get");
+      const reads = actions.some(isSecretReadAction);
       if (isSecretsSpace(entrySpace) && reads && namedSecretRead === undefined) {
-        const parsed = parseVaultSecretPath(path);
+        const effectivePath = service === "tinycloud.vault" && !path.startsWith("vault/") && !path.startsWith("/vault/")
+          ? `vault/${path.replace(/^\/+/, "")}`
+          : path;
+        const parsed = parseVaultSecretPath(effectivePath);
         if (parsed.name !== undefined) {
           namedSecretRead = { name: parsed.name, ...(parsed.scope === undefined ? {} : { scope: parsed.scope }) };
         }
@@ -138,7 +149,7 @@ export function broadSecretDecryptNoticeFromManifest(manifest: Record<string, un
     }
   }
 
-  if (!hasBroadDefaultDecrypt || hasExactSecretKeyDecrypt || namedSecretRead === undefined) {
+  if (!hasBroadDefaultDecrypt || namedSecretRead === undefined) {
     return undefined;
   }
   const example = secretsShorthandSnippet(namedSecretRead, ["get"]);
