@@ -15,6 +15,8 @@ smoke test, reference clients, package exports, vendor build and Web SDK unit
 suite together. Browser tests and the runner's own tests are separate.
 
 Each Web test file runs in a fresh Bun process with its own temporary home.
+Workers share Bun's transpiler cache so a dependency compiled by the first
+file can be loaded by the next. The cache is deleted when the queue drains.
 The queue uses up to 12 workers, limited by available CPUs. The base revision
 guides ordering only. Every file still runs on a fully cached build.
 The `[profile]` lines show elapsed time per task. Tasks overlap, so adding

@@ -109,14 +109,20 @@ test("parallel test files get distinct temporary homes and leave none behind", (
           const { HOME, USERPROFILE, TC_HOME } = process.env;
           expect(USERPROFILE).toBe(HOME);
           expect(TC_HOME).toBe(HOME);
-          writeFileSync("${name}.txt", HOME);
+          writeFileSync("${name}.txt", JSON.stringify([HOME, process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH]));
         });
       `);
     }
     const result = Bun.spawnSync([process.execPath, resolve("scripts/smithers/web-tests.mjs"),
       "--prebuilt", "--jobs=2", "--order=baseline"], { cwd });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    const homes = ["first", "second"].map(name => readFileSync(join(web, name + ".txt"), "utf8"));
+    const paths = ["first", "second"].map(name => JSON.parse(readFileSync(join(web, name + ".txt"), "utf8")));
+    const homes = paths.map(([home]) => home);
+    const cache = paths[0][1];
+    expect(cache).toContain("tinycloud-bun-compile.");
+    expect(paths[1][1]).toBe(cache);
+    expect(homes).not.toContain(cache);
+    expect(existsSync(cache)).toBe(false);
     expect(new Set(homes).size).toBe(2);
     for (const home of homes) expect(existsSync(home)).toBe(false);
   } finally {
