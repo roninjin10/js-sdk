@@ -1,13 +1,6 @@
 const { createRequire } = require("node:module");
-const { resolve } = require("node:path");
-const local = createRequire(resolve("package.json"));
-const configs = local("./webpack.config.cjs");
-const tsLoader = local.resolve("ts-loader");
-if (configs.filter(cfg => cfg.output.filename === "index.cjs").length !== 1 ||
-    configs.some(cfg => cfg.module.rules[0].use !== "ts-loader" || cfg.output.path !== resolve("dist"))) {
-  throw Error("Review the Web SDK declaration owner and shared TypeScript rules before splitting this build");
-}
-let shared;
+const { isAbsolute, relative, resolve } = require("node:path");
+let tsLoader, shared;
 const plugin = {
   apply(compiler) {
     const { Compilation, NormalModule } = compiler.webpack;
@@ -29,10 +22,45 @@ const plugin = {
   },
 };
 
+function stageVendor(local, stage) {
+  const distDir = resolve("dist"), vendorDir = resolve("dist/vendor");
+  const vendor = local("./webpack.coordinationos-vendor.config.cjs");
+  if (!stage || !vendor || typeof vendor !== "object" || Array.isArray(vendor) ||
+      vendor.output?.path !== vendorDir || vendor.output.clean ||
+      (vendor.plugins ?? []).some(p => p?.constructor?.name === "CleanWebpackPlugin")) {
+    throw Error("Review the CoordinationOS vendor Webpack config before staging this build");
+  }
+  const stagedVendorDir = resolve(stage, "vendor");
+  const stagePlugin = {
+    apply(compiler) {
+      compiler.hooks.emit.tap("StageVendor", compilation => {
+        for (const { name } of compilation.getAssets()) {
+          const rel = relative(distDir, resolve(vendorDir, name.split("?")[0]));
+          if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) {
+            throw Error("Unexpected vendor asset outside dist: " + name);
+          }
+        }
+        compiler.outputPath = stagedVendorDir;
+      });
+      compiler.hooks.afterEmit.tap("StageVendor", () => { compiler.outputPath = vendorDir; });
+    },
+  };
+  return { ...vendor, plugins: [...(vendor.plugins ?? []), stagePlugin] };
+}
+
 // The CJS entry owns the public declarations. Leave its ts-loader program
 // independent so the order in which sibling entry points load cannot affect
 // the ordering of types in a declaration.
-module.exports = ({ group }) => {
+module.exports = ({ group, stage = process.env.SMITHERS_VENDOR_STAGE } = {}) => {
+  const local = createRequire(resolve("package.json"));
+  if (group === "vendor") return stageVendor(local, stage);
+  const configs = local("./webpack.config.cjs");
+  tsLoader = local.resolve("ts-loader");
+  shared = undefined;
+  if (configs.filter(cfg => cfg.output.filename === "index.cjs").length !== 1 ||
+      configs.some(cfg => cfg.module.rules[0].use !== "ts-loader" || cfg.output.path !== resolve("dist"))) {
+    throw Error("Review the Web SDK declaration owner and shared TypeScript rules before splitting this build");
+  }
   const result = configs.map(cfg => cfg.output.filename === "index.cjs" ? cfg
     : { ...cfg, plugins: [...cfg.plugins, plugin] });
   if (group === "all") return result;

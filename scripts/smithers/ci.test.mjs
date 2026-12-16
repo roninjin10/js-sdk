@@ -11,7 +11,11 @@ test("the ci CLI includes every workspace check and rejects partial filters", ()
   }
   const ordinary = JSON.parse(planFor("check").stdout.toString());
   const ci = JSON.parse(planFor("ci").stdout.toString());
-  expect(ci.filter(task => !task.label.startsWith("ci#") && !task.label.endsWith(":coordinationos-vendor"))).toEqual(ordinary);
+  const web = "@tinycloud/web-sdk#build";
+  const vendor = web + ":coordinationos-vendor";
+  expect(ci.filter(task => !task.label.startsWith("ci#") && task.label !== vendor)).toEqual(
+    ordinary.map(task => ({ ...task, dependencies: task.dependencies.map(dep => dep === web ? vendor : dep) })));
+  expect(ci.find(task => task.label === vendor).dependencies).toEqual([web]);
   expect(planFor("ci", "--filter=@tinycloud/cli").exitCode).not.toBe(0);
 });
 
@@ -61,6 +65,7 @@ test("the combined gate has the same checks and no test filtering", async () => 
   const checks = ciPlan(graph, "HEAD^");
   expect([...checks.keys()].sort()).toEqual(["ci#cli", "ci#exports", "ci#node-floor", "ci#reference", "ci#web"]);
   expect(graph.get("ci#web").dependencies).toEqual([vendor, "ci#exports"]);
+  expect(graph.get("ci#exports").dependencies).toEqual([vendor]);
   expect(graph.get("ci#cli").dependencies).toEqual(["@tinycloud/cli#build"]);
   expect(checks.get("ci#web")[0]).toContain("--base=HEAD^");
   expect(checks.get("ci#web")[0]).not.toContain("--affected");
@@ -153,13 +158,24 @@ test("split Webpack builds keep all files, emit declarations once and report typ
         module: { rules: [{ test: /\\.ts$/, use: "ts-loader" }] },
       }));
     `);
+    const stage = join(cwd, "stage");
     const build = group => Bun.spawnSync(["node", require.resolve("webpack/bin/webpack.js"),
       "--mode", "production", "--config", resolve("scripts/smithers/webpack.cjs"), "--env", "group=" + group],
-      { cwd, env: { ...process.env, NODE_ENV: "production" } });
+      { cwd, env: { ...process.env, NODE_ENV: "production", SMITHERS_VENDOR_STAGE: stage } });
     const run = group => {
       const result = build(group);
       expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
     };
+    write("webpack.coordinationos-vendor.config.cjs", `
+      const config = require("./webpack.config.cjs")[0];
+      config.output.path = require("node:path").resolve("dist/vendor");
+      module.exports = config;
+    `);
+    run("vendor");
+    expect(existsSync(join(stage, "vendor/index.cjs"))).toBe(true);
+    expect(existsSync(join(stage, "index.d.ts"))).toBe(true);
+    expect(existsSync(join(cwd, "dist/index.d.ts"))).toBe(false);
+    expect(existsSync(join(cwd, "dist/vendor/index.cjs"))).toBe(false);
     run("other");
     expect(existsSync(join(cwd, "dist/index.d.ts"))).toBe(false);
     run("cjs");

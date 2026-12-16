@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, rmSync, mkdtempSync, cpSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { availableParallelism } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { ciPlan, verify } from "./smithers/ci.mjs";
 import { workspaces, plan, outputDirs, usesWebSurface, webSurface } from "./smithers/graph.mjs";
 import { testModule, canReachTests } from "./smithers/tsup.mjs";
@@ -32,9 +33,17 @@ if (ci || values["with-vendor"]) {
   const label = web.pkg.name + "#" + vendorTask;
   targets.set(label, { ...web, label, task: vendorTask, dependencies: [web.label] });
 }
+// The vendor webpack config emits some declarations into its parent.
+// Serialize readers of dist with the vendor publication, including restores.
+// This ordering constraint is separate from the package dependency keys.
+const vendorLabel = web?.label + ":coordinationos-vendor";
 const checks = ci ? ciPlan(targets, values.base) : new Map();
+const schedulePlan = [...targets.values()].map(target =>
+  targets.has(vendorLabel) && target.label !== vendorLabel && target.dependencies.includes(web.label)
+    ? { ...target, dependencies: target.dependencies.map(dep => dep === web.label ? vendorLabel : dep) }
+    : target);
 if (values["dry-run"]) {
-  console.log(JSON.stringify([...targets.values()].map(({ label, dependencies }) => ({ label, dependencies })), null, 2));
+  console.log(JSON.stringify(schedulePlan.map(({ label, dependencies }) => ({ label, dependencies })), null, 2));
   process.exit(0);
 }
 
@@ -124,6 +133,7 @@ const interfaces = new Map();
 const consumed = new Set([...targets.values()].flatMap(t => t.dependencies));
 const cache = await openCache({ workspaceRoot: root, cacheDirectory });
 let hits = 0, ran = 0, restored = 0;
+let stagedVendor;
 
 async function restore(key, dirs) {
   const record = await cache.get(key);
@@ -166,7 +176,8 @@ async function execute(label) {
   keys.set(label, direct ? key : keyOf({ body: { label, shared }, inputs: source, layers: full, capabilities: [] }));
   if (!direct) interfaces.set(label, key);
   if (!pkg.scripts[task]) return;
-  const dirs = task === vendorTask ? [pkg.dir + "/dist/vendor"] : task === "build" ? outputDirs(pkg.dir) : [];
+  // A vendor hit must restore the final declarations as well as the bundle.
+  const dirs = task === vendorTask || task === "build" ? outputDirs(pkg.dir) : [];
   const cacheable = ["build", "lint", vendorTask].includes(task) && !process.env.BUILD_PATH && !process.env.ANALYZE;
   let output = cacheable && !values.force && await restore(key, dirs);
   if (output) hits++;
@@ -204,16 +215,36 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
       pkg.scripts.build === "rimraf dist && cross-env NODE_ENV=production webpack --mode production --config webpack.config.cjs") {
     rmSync(pkg.dir + "/dist", { recursive: true, force: true });
     const groups = jobs >= 3 && availableParallelism() >= 8 ? ["esm", "cjs", "other"] : ["all"];
+    if (targets.has(vendorLabel) && jobs > groups.length && availableParallelism() >= 4 &&
+        !pkg.scripts["pre" + vendorTask] && !pkg.scripts["post" + vendorTask] &&
+        pkg.scripts[vendorTask] === "rimraf dist/vendor && cross-env NODE_ENV=production webpack --mode production --config webpack.coordinationos-vendor.config.cjs && bun scripts/build-coordinationos-vendor.ts") {
+      // An existing record is only a hint to avoid speculative work. The
+      // vendor task still verifies it and runs the original command on miss.
+      const vendorKey = keyOf({ body: { label: vendorLabel, shared }, inputs: {}, layers: [key], capabilities: [] });
+      if (!cacheable || values.force || !(await cache.get(vendorKey))) {
+        stagedVendor = mkdtempSync(join(tmpdir(), "smithers-vendor-"));
+        groups.push("vendor");
+      }
+    }
     const statuses = await Promise.all(groups.map(group =>
       Bun.spawn(["bun", "run", "webpack", "--mode", "production", "--config", root + "/scripts/smithers/webpack.cjs",
-        "--env", "group=" + group], { ...options, env: { ...process.env, NODE_ENV: "production" } }).exited));
+        "--env", "group=" + group], { ...options, env: {
+          ...process.env, NODE_ENV: "production", ...(group === "vendor" ? { SMITHERS_VENDOR_STAGE: stagedVendor } : {}),
+        } }).exited));
     if (statuses.some(status => status !== 0)) throw Error(label + " failed");
+  } else if (task === vendorTask && stagedVendor) {
+    // The Web task has already captured its unmodified output. Only this
+    // task may publish the vendor files and update the public declarations.
+    rmSync(pkg.dir + "/dist/vendor", { recursive: true, force: true });
+    cpSync(stagedVendor, pkg.dir + "/dist", { recursive: true });
+    if (await Bun.spawn(["bun", "scripts/build-coordinationos-vendor.ts"], options).exited !== 0) throw Error(label + " failed");
   } else {
     const args = ["bun", "run", task];
     if (task === "test") args.unshift("bash", root + "/.github/scripts/run-private-tests.sh");
     const child = Bun.spawn(args, options);
     if (await child.exited !== 0) throw Error(label + " failed");
   }
+  if (task === vendorTask && !existsSync(pkg.dir + "/dist/vendor")) throw Error(label + " did not produce dist/vendor");
   if (!cacheable) return;
   for (const dir of dirs) if (!existsSync(dir)) throw Error(label + " did not produce " + dir);
   const output = await Promise.all(dirs.map(dir => captureOutDir(root, cacheDirectory, dir)));
@@ -222,12 +253,13 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
 }
 
 try {
-  await schedule([...targets.values()], command === "dev" ? Math.max(1, targets.size) : jobs, async label => {
+  await schedule(schedulePlan, command === "dev" ? Math.max(1, targets.size) : jobs, async label => {
     const start = performance.now();
     await execute(label);
     if (ci) console.log("[profile] " + label + " " + Math.round(performance.now() - start) + "ms");
   });
   console.log("[smithers] " + ran + " ran, " + hits + " cached (" + restored + " restored)");
 } finally {
+  if (stagedVendor) rmSync(stagedVendor, { recursive: true, force: true });
   await cache.close();
 }

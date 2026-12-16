@@ -19,7 +19,7 @@ export function ciPlan(graph, base) {
   add("ci#cli", ["@tinycloud/cli#build"], ["bun", "run", "smoke:cli-node20"]);
   add("ci#reference", [vendor, "@tinycloud/node-sdk#build", "@tinycloud/sdk-core#build"],
     [...reference, "typecheck"], [...reference, "test"]);
-  add("ci#exports", [web], ["node", "--test", ".github/scripts/check-package-exports-exist.test.mjs"],
+  add("ci#exports", [vendor], ["node", "--test", ".github/scripts/check-package-exports-exist.test.mjs"],
     ["node", ".github/scripts/check-package-exports-exist.mjs", "packages/web-sdk"]);
   // Keep isolation per test. Neither the affected selector nor a previous
   // test verdict can remove a file from this queue.

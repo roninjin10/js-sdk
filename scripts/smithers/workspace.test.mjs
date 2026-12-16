@@ -75,7 +75,7 @@ test("a real Smithers cache repairs outputs, propagates edits and never caches t
       scripts: {
         build: "mkdir -p dist && cp input dist/output && echo " + name + " >> ../../runs",
         test: "echo test >> ../../runs",
-        "build:coordinationos-vendor": "mkdir -p dist/vendor && cp dist/output dist/vendor/bundle && echo vendor >> ../../runs",
+        "build:coordinationos-vendor": "mkdir -p dist/vendor && cp dist/output dist/vendor/bundle && echo final > dist/types.d.ts && echo vendor >> ../../runs",
       },
     }));
     write(pkg + "/input", name);
@@ -103,6 +103,7 @@ test("a real Smithers cache repairs outputs, propagates edits and never caches t
   write("packages/web-sdk/dist/vendor/bundle", "tampered");
   run("build --with-vendor");
   expect(read("packages/web-sdk/dist/vendor/bundle")).toBe("web-sdk");
+  expect(read("packages/web-sdk/dist/types.d.ts")).toBe("final\n");
   expect(read("runs")).toBe("");
   write("packages/web-sdk/input", "changed");
   run("build --with-vendor");

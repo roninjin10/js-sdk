@@ -53,10 +53,13 @@ context and compare emitted files on Webpack or `ts-loader` upgrades.
    code disables this optimization. The CLI always receives the full key.
    Review the consumer list in [graph.mjs](graph.mjs) if a plugin, generator
    or alias starts reading these entries.
-4. The Web SDK job adds `--with-vendor` to the build. Smithers verifies the
-   CoordinationOS bundle and manifest under `dist/vendor` after restoring the
-   parent Web SDK build. A local run requests that bundle only when a selected
-   test needs it.
+4. The Web SDK job adds `--with-vendor` to the build. On a miss, a spare
+   worker can build CoordinationOS into a temporary directory alongside the
+   main bundle. Smithers captures the main build before publishing the staged
+   files. The vendor compiler updates declarations outside `dist/vendor`,
+   so its cache record covers the complete final `dist` tree. Consumers
+   wait for publication. A local affected run requests that bundle only
+   when a selected test needs it.
 5. Smithers compares output trees against their manifests and verifies stored blobs
    before restoring a changed tree. The Rust build owns both WASM targets. The Node
    wrapper owns generated bindings and dist. Most packages own dist. Declare other
