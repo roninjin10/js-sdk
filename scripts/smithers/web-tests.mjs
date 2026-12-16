@@ -118,8 +118,48 @@ async function worker() {
     if (result !== "PASS" || process.env.GITHUB_ACTIONS) console.log("::group::" + file + "\n" + log + "\n::endgroup::");
   }
 }
+// Bun 1.4 creates a new global object and module registry for each file.
+// Keep the process boundary for small queues and for older runtimes.
+async function parallel() {
+  const dir = mkdtempSync(join(tmpdir(), "tinycloud-bun-tests."));
+  try {
+    const report = join(dir, "results.xml");
+    const paths = files.map(file => "./" + file.slice(root.length + 1));
+    const child = Bun.spawn([process.execPath, "test", "--parallel=" + jobs, "--isolate",
+      "--preload", join(import.meta.dir, "private-home.mjs"), "--reporter=junit",
+      "--reporter-outfile=" + report, ...paths], {
+      cwd: root, stdout: "inherit", stderr: "inherit",
+      env: {
+        ...process.env, HOME: dir, TC_HOME: dir, USERPROFILE: dir, SMITHERS_TEST_ROOT: dir,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpiler, BUN_JSC_useConcurrentJIT: "0",
+        OPENCREDENTIALS_FIXTURE_OPTIONAL: process.env.OPENCREDENTIALS_FIXTURE_OPTIONAL ?? "1",
+      },
+    });
+    const exit = await child.exited;
+    const pending = new Set(files);
+    const xml = await Bun.file(report).text();
+    // Bun writes one top-level suite per test file, then nested describe blocks.
+    for (const [, path, total, failures, skipped, seconds] of xml.matchAll(
+      /^  <testsuite name="[^"]*" file="([^"]+)" tests="(\d+)" assertions="\d+" failures="(\d+)" skipped="(\d+)" time="([\d.]+)"/gm)) {
+      const file = root + "/" + path;
+      if (!pending.delete(file)) throw Error("Unexpected or duplicate suite: " + file);
+      cases.pass += Number(total) - Number(failures) - Number(skipped);
+      cases.skip += Number(skipped);
+      cases.fail += Number(failures);
+      const result = Number(failures) ? "FAIL" : Number(skipped) && total === skipped ? "SKIP" : "PASS";
+      counts[result]++;
+      timings[file] = { duration: Math.round(Number(seconds) * 1000), failed: result === "FAIL" };
+      console.log(result + " " + file);
+    }
+    if (pending.size) throw Error("Missing test reports for " + [...pending].join(", "));
+    if (exit !== 0) process.exitCode = 1;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 try {
-  await Promise.all(Array.from({ length: Math.min(files.length, jobs) }, worker));
+  if (files.length > jobs && Bun.semver.satisfies(Bun.version, ">=1.4.1")) await parallel();
+  else await Promise.all(Array.from({ length: Math.min(files.length, jobs) }, worker));
 } finally {
   rmSync(transpiler, { recursive: true, force: true });
 }

@@ -102,7 +102,7 @@ const environment = env(/^(NODE_OPTIONS|NODE_ENV|CI|SOURCE_DATE_EPOCH)$/);
 const files = [
   "package.json", "bunfig.toml", "tsconfig.base.json",
   "scripts/smithers.mjs", "scripts/smithers/graph.mjs", "scripts/smithers/runtime.mjs", "scripts/smithers/tsup.mjs",
-  "scripts/smithers/webpack.cjs",
+  "scripts/smithers/webpack.cjs", "scripts/smithers/native.cjs",
 ];
 // Bun mirrors local package versions in workspaces. The package manifest
 // already keys the owning target and its consumers. Keep all resolution,
@@ -167,6 +167,9 @@ async function execute(label) {
   }
   if (pkg.dir.startsWith("apps/")) {
     source.env = env(/^(REACT_APP_.*|BROWSERSLIST_ENV|PUBLIC_URL|BUILD_PATH|INLINE_RUNTIME_CHUNK|IMAGE_INLINE_SIZE_LIMIT|DISABLE_ESLINT_PLUGIN|ESLINT_NO_DEV_ERRORS|TSC_COMPILE_ON_ERROR)$/);
+  }
+  if (task === "build" && ["packages/web-sdk", "apps/openkey-example"].includes(pkg.dir)) {
+    source.nativeMinifier = process.env.SMITHERS_CI_MINIFY === "1";
   }
   const full = dependencies.map(dep => keys.get(dep));
   const layers = dependencies.some(dep => interfaces.has(dep)) && usesWebSurface(pkg.dir, source)
@@ -240,6 +243,10 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
     if (await Bun.spawn(["bun", "scripts/build-coordinationos-vendor.ts"], options).exited !== 0) throw Error(label + " failed");
   } else {
     const args = ["bun", "run", task];
+    if (process.env.SMITHERS_CI_MINIFY === "1" && pkg.dir === "apps/openkey-example" &&
+        task === "build" && pkg.scripts.build === "GENERATE_SOURCEMAP=false npx react-app-rewired build") {
+      args.push("--config-overrides", root + "/scripts/smithers/native.cjs");
+    }
     if (task === "test") args.unshift("bash", root + "/.github/scripts/run-private-tests.sh");
     const child = Bun.spawn(args, options);
     if (await child.exited !== 0) throw Error(label + " failed");

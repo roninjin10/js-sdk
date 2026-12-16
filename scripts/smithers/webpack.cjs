@@ -53,8 +53,9 @@ function stageVendor(local, stage) {
 // the ordering of types in a declaration.
 module.exports = ({ group, stage = process.env.SMITHERS_VENDOR_STAGE } = {}) => {
   const local = createRequire(resolve("package.json"));
-  if (group === "vendor") return stageVendor(local, stage);
-  const configs = local("./webpack.config.cjs");
+  const optimize = process.env.SMITHERS_CI_MINIFY === "1" ? require("./native.cjs").web : x => x;
+  if (group === "vendor") return optimize(stageVendor(local, stage));
+  const configs = local("./webpack.config.cjs").map(optimize);
   tsLoader = local.resolve("ts-loader");
   shared = undefined;
   if (configs.filter(cfg => cfg.output.filename === "index.cjs").length !== 1 ||
