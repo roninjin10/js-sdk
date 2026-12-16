@@ -64,6 +64,8 @@ jobs:
           path: docs
 
   deploy:
+    # A fork can build the site without publishing it to a Pages environment.
+    if: github.event.repository.fork == false || github.event.repository.has_pages == true
     needs: build
     runs-on: ubuntu-latest
     environment:
