@@ -13,9 +13,10 @@ const root = process.cwd();
 const cacheDirectory = ".smithers-cache";
 const { values, positionals: [action, ...extra] } = parseArgs({
   args: process.argv.slice(2), allowPositionals: true,
-  options: { base: { type: "string", default: "HEAD" }, "with-vendor": { type: "boolean" }, filter: { type: "string", multiple: true }, jobs: { type: "string", default: "10" }, force: { type: "boolean" }, "dry-run": { type: "boolean" } },
+  options: { incremental: { type: "boolean" }, base: { type: "string", default: "HEAD" }, "with-vendor": { type: "boolean" }, filter: { type: "string", multiple: true }, jobs: { type: "string", default: "10" }, force: { type: "boolean" }, "dry-run": { type: "boolean" } },
 });
 const ci = action === "ci";
+if (values.incremental && !ci) throw Error("--incremental requires ci");
 const command = ci ? "check" : action;
 if (ci && values.filter) throw Error("ci requires the complete workspace");
 if (extra.length || !["build", "check", "lint", "dev", "test", "doc", "doc:documenter"].includes(command)) {
@@ -155,7 +156,18 @@ async function restore(key, dirs) {
 }
 
 async function execute(label) {
-  if (checks.has(label)) return verify(label, checks.get(label));
+  if (checks.has(label)) {
+    const commands = checks.get(label);
+    if (values.incremental && !values.force) {
+      if (label === "ci#web") {
+        // Key on the complete dependency graph, including the vendor build.
+        const key = keyOf({ body: { label, shared }, inputs: {}, layers: [keys.get(vendorLabel)], capabilities: [] });
+        commands[0].push("--offline-key=" + key);
+      }
+      if (label === "ci#node-floor") commands[1].unshift("env", "SMITHERS_FLOOR_CACHE=" + cacheDirectory);
+    }
+    return verify(label, commands);
+  }
   const { pkg, task, dependencies } = targets.get(label);
   if (!pkg.scripts[task] && !consumed.has(label)) return;
   // The vendor target inherits the Web SDK source, webpack config,

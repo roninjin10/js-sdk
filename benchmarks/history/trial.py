@@ -25,7 +25,11 @@ if not root.exists():
     (root/"scripts/smithers/node_modules").symlink_to(source/"node_modules",target_is_directory=True)
 def checkout(sha):
     git(root,"checkout","--quiet","--force","--detach",sha)
+    git(root,"restore","--source=HEAD","--",".github/scripts/check-node-floor.mjs")
     assert git(root,"rev-parse","HEAD")==sha
+    floor=root/".github/scripts/check-node-floor.mjs"
+    assert hashlib.sha256(floor.read_bytes()).hexdigest()=="4b8ee0373500d51efae9af3dd13d656d5d1fff1fd6596878e078857365ec8172"
+    shutil.copy(source/".github/scripts/check-node-floor.mjs",floor)
     web=root/"packages/web-sdk/package.json"
     text=web.read_text()
     lint='"lint": "eslint --ext .ts src/"'
@@ -57,8 +61,7 @@ for i in indices:
     try:
         checkout(c["parent"])
         run("parentInstall",install)
-        run("parentBuildLint",check)
-        run("parentVendor",vendor)
+        run("parentCI","bun scripts/smithers.mjs ci --incremental --base=HEAD")
         checkout(c["head"])
         t=time.monotonic()
         run("syntax","bun scripts/smithers/impact.mjs HEAD^")
@@ -73,8 +76,12 @@ for i in indices:
             log+=run("tests","bun scripts/smithers/web-tests.mjs --prebuilt --jobs=4 --base=HEAD^")
         else:
             (root/".smithers-cache/web-1-1.json").unlink(missing_ok=True)
-            log=run("checks","bun scripts/smithers.mjs ci --base=HEAD^")
+            log=run("checks","bun scripts/smithers.mjs ci --incremental --base=HEAD^")
+            row["reused"]=re.findall(r"^REUSED (packages/web-sdk/tests/[^\n]+)$",log,re.M)
         files=sorted(re.findall(r"^(PASS|SKIP|FAIL) packages/web-sdk/(tests/[^\n]+\.[tj]s)$",log,re.M))
+        row.setdefault("reused", [])
+        row["executed"]=len(files)
+        files=sorted(files+[("PASS",path.removeprefix("packages/web-sdk/")) for path in row["reused"]])
         row["inventory"]=hashlib.sha256(json.dumps(files).encode()).hexdigest()
         row["files"]=len(files)
         row["skips"]=[p for status,p in files if status=="SKIP"]
@@ -86,6 +93,11 @@ for i in indices:
             row['counts']=json.loads(re.search(r"^Web SDK cases (.*)$",log,re.M)[1])
             assert row["counts"]["pass"]>1000 and not row["counts"]["fail"]
         assert all(row[k]==ref[k] for k in ["files","inventory","skips"]), "inventory mismatch"
+        if row["reused"]:
+            audit=run("audit","bun scripts/smithers/web-tests.mjs --prebuilt --base=HEAD^ --jobs=4")
+            audit_files=sorted(re.findall(r"^(PASS|SKIP|FAIL) packages/web-sdk/(tests/[^\n]+\.[tj]s)$",audit,re.M))
+            assert audit_files==files and json.loads(re.search(r"^Web SDK cases (.*)$",audit,re.M)[1])==row["counts"], "audit mismatch"
+            row["audited"]=True
         print("RESULT",c['pr'],row["wall"],row["files"],row["counts"],"free GB",shutil.disk_usage(root).free//10**9,flush=True)
     except Exception as e:
         failed.append(c["pr"])

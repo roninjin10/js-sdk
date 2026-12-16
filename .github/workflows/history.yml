@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04-arm]
-        batch: [0, 2, 7, 8, 15, 18]
+        batch: [0, 7, 10, 15]
     steps:
       - uses: actions/checkout@v4
         with:

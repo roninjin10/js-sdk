@@ -7,7 +7,7 @@ import { schedule } from "./order.mjs";
 
 const started = performance.now();
 const { values } = parseArgs({ args: process.argv.slice(2), options: {
-  explain: { type: "boolean" }, affected: { type: "boolean" }, base: { type: "string", default: "HEAD" },
+  "offline-key": { type: "string" }, explain: { type: "boolean" }, affected: { type: "boolean" }, base: { type: "string", default: "HEAD" },
   order: { type: "string", default: "optimistic" },
   jobs: { type: "string" }, shard: { type: "string", default: "1/1" },
   "dry-run": { type: "boolean" }, prebuilt: { type: "boolean" },
@@ -36,9 +36,14 @@ const partition = shard(selected, values.shard, file => sizes.get(file));
 const historyFile = ".smithers-cache/web-" + values.shard.replace("/", "-") + ".json";
 const history = await Bun.file(historyFile).json().catch(() => ({}));
 const estimate = file => history?.[file]?.duration ?? (100 + sizes.get(file) / 50);
-const { queue: files, predictions } = schedule(partition, {
+const { queue, predictions } = schedule(partition, {
   estimate, failed: file => !!history?.[file]?.failed, changed, jobs, order: values.order,
 });
+const receipt = values["offline-key"] && !values.affected && values.prebuilt && values.shard === "1/1"
+  ? await import("./receipts.mjs").then(m => m.offlineReceipt(values["offline-key"], queue)).catch(error => {
+      console.warn("Ignoring offline results", error.message);
+    }) : undefined;
+const files = queue.filter(file => !receipt?.hits.has(file));
 if (predictions.length) console.log("Smithers priority: " + predictions.join(", "));
 console.log("Web SDK: " + files.length + "/" + tests.length + " files, shard " + values.shard + ", " + jobs + " workers");
 if (values.explain) {
@@ -79,6 +84,12 @@ async function capture(stream, file) {
 
 const counts = { PASS: 0, SKIP: 0, FAIL: 0 };
 const cases = { pass: 0, skip: 0, fail: 0 };
+const passes = [];
+for (const [file, count] of receipt?.hits ?? []) {
+  cases.pass += count;
+  counts.PASS++;
+  console.log("REUSED " + file);
+}
 let next = 0;
 // Bun normally keeps compiled dependencies beneath HOME. Reuse only the
 // compiler's content cache for this invocation, never the home or verdict.
@@ -151,6 +162,7 @@ async function parallel() {
       cases.skip += Number(skipped);
       cases.fail += Number(failures);
       const result = Number(failures) ? "FAIL" : Number(skipped) && total === skipped ? "SKIP" : "PASS";
+      if (result === "PASS" && Number(skipped) === 0 && Number(total) && !file.includes(".integration.")) passes.push([file, Number(total)]);
       counts[result]++;
       timings[file] = { duration: Math.round(Number(seconds) * 1000), failed: result === "FAIL" };
       console.log(result + " " + file);
@@ -178,3 +190,4 @@ console.log("Wall " + elapsed() + "ms" + (firstFailure === undefined ? "" : ", f
 console.log("Passed " + counts.PASS + ", skipped " + counts.SKIP + ", failed " + counts.FAIL);
 console.log("Web SDK cases " + JSON.stringify(cases));
 if (counts.FAIL) process.exitCode = 1;
+else if (!process.exitCode && receipt && passes.length) await receipt.save([...receipt.hits, ...passes]);
