@@ -220,6 +220,16 @@ test("anything that can leave what it names is open", () => {
   expect(open('import { createRequire } from "node:module"; const load = createRequire(import.meta.url); load(name);').loads).toEqual(["computed require()"]);
 });
 
+test("computed readers and imports with unseen children stay selected", () => {
+  const { pick } = workspace({
+    [t("fs")]: 'import * as fs from "node:fs"; await fs.promises.readFile(process.env.INPUT);',
+    [t("prefix")]: 'await import(new URL(`../src/plugins/${name}.ts`, import.meta.url).href);',
+    [t("climb")]: 'new URL(`../src/plugins/${name}/../../x`, import.meta.url);',
+    [t("runtime")]: 'const hasBun = typeof Bun !== "undefined";',
+  });
+  expect(pick(".changeset/note.md")).toEqual([t("fs"), t("prefix"), t("climb")]);
+});
+
 test("the public entry keeps its contract and fails toward every test", async () => {
   const { cwd, write } = workspace({ "src/value.ts": "export {};", "tests/a.test.ts": 'import "../src/value";', "tests/b.test.ts": "" });
   const tests = [cwd + "/tests/a.test.ts", cwd + "/tests/b.test.ts"];

@@ -56,7 +56,11 @@ export function scan(ts, file, text) {
   const called = (node, name) => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name;
   const calleeName = callee => ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
   // "path" or "fs" for a callee this module imports from that Node module.
-  const imported = callee => names.get(ts.isIdentifier(callee) ? callee.text : "*" + dotted(callee)?.split(".")[0]);
+  function imported(callee) {
+    let object = ts.isPropertyAccessExpression(callee) ? callee.expression : undefined;
+    if (object && ts.isPropertyAccessExpression(object) && object.name.text === "promises") object = object.expression;
+    return names.get(ts.isIdentifier(callee) ? callee.text : object && ts.isIdentifier(object) ? "*" + object.text : undefined);
+  }
   const piece = node => [ts.SyntaxKind.TemplateHead, ts.SyntaxKind.TemplateMiddle, ts.SyntaxKind.TemplateTail].includes(node.kind);
   let climbing = false;
   let locals = new Map();
@@ -127,7 +131,7 @@ export function scan(ts, file, text) {
       const base = evaluate(origin, depth + 1);
       if (!base?.exact || base.relative) return undefined;
       const exact = literal(target);
-      const head = exact ?? (ts.isTemplateExpression(target) && target.head.text);
+      const head = exact ?? (ts.isTemplateExpression(target) && !target.templateSpans.some(span => climbs.test(span.literal.text)) && target.head.text);
       return head ? { path: resolve(dirname(base.path), head), exact: exact !== undefined } : undefined;
     }
     if (!ts.isCallExpression(node)) return undefined;
@@ -188,7 +192,10 @@ export function scan(ts, file, text) {
         if (ts.isTemplateExpression(first)) first.templateSpans.forEach(span => visit(span.expression));
         return true;
       }
-      if (!evaluate(first)) loads.add("computed " + loader);
+      // A prefix identifies possible modules, but cannot reveal their imports.
+      const value = evaluate(first);
+      if (!value) loads.add("computed " + loader);
+      else if (!value.exact) paths.push({ ...value, loads: "computed " + loader });
       node.arguments.forEach(visit);
       return true;
     }
@@ -245,6 +252,7 @@ export function scan(ts, file, text) {
       return;
     }
     // A type reads no file. Only the modules it imports count.
+    if (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Bun") return;
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) {
       return void (function types(type) {
         const specifier = ts.isImportTypeNode(type) && ts.isLiteralTypeNode(type.argument) ? literal(type.argument.literal) : undefined;
@@ -392,7 +400,10 @@ export function buildGraph(ts, entries, { cwd = process.cwd(), root = cwd, works
     for (const named of syntax.paths) {
       for (const path of named.relative ? starts.map(start => resolve(start, named.path)) : [named.path]) {
         if (resolving.output(path)) node.packages.add(resolving.output(path));
-        else node.references.push({ path, exact: named.exact });
+        else {
+          if (named.loads) node.loads.push(named.loads);
+          node.references.push({ path, exact: named.exact });
+        }
         // A script named by path runs or loads like an import.
         if (named.exact && code.test(path) && isFile(path)) { node.files.add(path); queue.push(path); }
       }
