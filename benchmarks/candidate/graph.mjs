@@ -20,7 +20,7 @@ export function workspaces(config = readConfig()) {
     }
   }
   const dirs = new Map([...packages.values()].map(p => [p.dir, p.name]));
-  for (const dir of Object.keys(config.packages ?? {})) if (!dirs.has(dir)) throw Error("Unknown workspace " + dir);
+  for (const dir of Object.keys(config.packages ?? {})) if (!dirs.has(dir) && config.packages[dir].optional !== true) throw Error("Unknown workspace " + dir);
   for (const pkg of packages.values()) {
     pkg.deps = pkg.deps.filter(name => packages.has(name));
     for (const path of pkg.rule.after ?? []) {

@@ -46,7 +46,7 @@ export function readConfig() {
   fields(cfg, ["inputs", "env", "packages", "checks", "tests", "testWrapper"], configPath);
   for (const [dir, rule] of Object.entries(cfg.packages ?? {})) {
     localPath(dir);
-    fields(rule, ["after", "outputs", "exclude", "inputs", "tools", "compiler", "prepare", "clean"], dir);
+    fields(rule, ["optional", "after", "outputs", "exclude", "inputs", "tools", "compiler", "prepare", "clean"], dir);
     for (const path of [...(rule.outputs ?? []), ...(rule.exclude ?? [])]) localPath(path);
     if (rule.outputs && !rule.outputs.length) throw Error("Expected at least one output for " + dir);
     if (rule.compiler && !["tsup", "declarations", "webpack", "react-app-rewired"].includes(rule.compiler))
