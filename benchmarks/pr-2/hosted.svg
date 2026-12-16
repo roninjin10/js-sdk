@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="238" viewBox="0 0 900 238" font-family="Arial,Helvetica,sans-serif">
+<title>GitHub Actions  /  elapsed time</title>
+<rect width="100%" height="100%" fill="#F8FAFC"/>
+<text x="26" y="39" font-size="23" font-weight="700" text-anchor="start" fill="#152840">GitHub Actions  /  elapsed time</text>
+<rect x="26" y="60" width="14.00" height="14" rx="3" fill="#31589C"/>
+<text x="49" y="73" font-size="17" font-weight="400" text-anchor="start" fill="#50657A">Reverted master · Turbo</text>
+<rect x="462" y="60" width="14.00" height="14" rx="3" fill="#007968"/>
+<text x="485" y="73" font-size="17" font-weight="400" text-anchor="start" fill="#50657A">PR #2 · Smithers with warm build cache</text>
+<text x="26" y="115" font-size="18" font-weight="700" text-anchor="start" fill="#152840">Workspace job</text>
+<text x="423" y="115" font-size="17" font-weight="700" text-anchor="end" fill="#007968">8.2× faster</text>
+<rect x="26" y="132" width="305.00" height="22" rx="3" fill="#E1E8EF"/>
+<rect x="26" y="132" width="222.46" height="22" rx="3" fill="#31589C"/>
+<text x="423" y="150" font-size="18" font-weight="700" text-anchor="end" fill="#31589C">7m 22s</text>
+<rect x="26" y="165" width="305.00" height="22" rx="3" fill="#E1E8EF"/>
+<rect x="26" y="165" width="27.18" height="22" rx="3" fill="#007968"/>
+<text x="423" y="183" font-size="18" font-weight="700" text-anchor="end" fill="#007968">0m 54s</text>
+<text x="462" y="115" font-size="18" font-weight="700" text-anchor="start" fill="#152840">Web SDK job</text>
+<text x="859" y="115" font-size="17" font-weight="700" text-anchor="end" fill="#007968">1.7× faster</text>
+<rect x="462" y="132" width="305.00" height="22" rx="3" fill="#E1E8EF"/>
+<rect x="462" y="132" width="305.00" height="22" rx="3" fill="#31589C"/>
+<text x="859" y="150" font-size="18" font-weight="700" text-anchor="end" fill="#31589C">10m 06s</text>
+<rect x="462" y="165" width="305.00" height="22" rx="3" fill="#E1E8EF"/>
+<rect x="462" y="165" width="179.68" height="22" rx="3" fill="#007968"/>
+<text x="859" y="183" font-size="18" font-weight="700" text-anchor="end" fill="#007968">5m 57s</text>
+<text x="26" y="220" font-size="16" font-weight="400" text-anchor="start" fill="#50657A">One run per job and revision. Includes setup and cleanup. Jobs ran in parallel.</text>
+</svg>
