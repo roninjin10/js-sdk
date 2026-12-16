@@ -14,7 +14,9 @@ Smithers schedules the workspace build, lint, Node compatibility checks, CLI
 smoke test, reference clients, package exports, vendor build and Web SDK unit
 suite together. Browser tests and the runner's own tests are separate.
 
-Each Web test file runs in a fresh Bun process with its own temporary home.
+Each Web test file has its own temporary home, globals and module registry.
+Bun 1.4.1 and later run larger queues with `--parallel` and `--isolate`.
+Small queues and older runtimes use one process per file.
 Workers share Bun's transpiler cache so a dependency compiled by the first
 file can be loaded by the next. The cache is deleted when the queue drains.
 The queue uses up to 12 workers, limited by available CPUs. The base revision
@@ -28,6 +30,28 @@ keep them in one process. The Webpack adapter shares a type-checked
 `ts-loader` program across secondary bundles. The CJS root keeps its own
 program and writes the declarations for the main build. Recheck the loader
 context and compare emitted files on Webpack or `ts-loader` upgrades.
+
+## Repeating checks on a trusted worker
+
+Run `bun run ci:smithers --incremental` after installing the frozen lockfile.
+Keep the checkout and its private `.smithers-cache` between runs. A clean
+worker runs every check. Never share this cache across trust boundaries.
+
+* The CLI smoke test and reference client checks reuse successful results
+  when their commands, runtime, inputs and dependency keys match.
+* The Node API scan reuses clean files by content, effective Node floor,
+  checker and TypeScript version. It discovers the packages and files again.
+* Web tests can reuse successful files from a passing suite when the build,
+  workspace trees, fixtures, runner and environment match. The log lists
+  each reuse. Files with skips and integration tests run again. Changes to
+  shared inputs invalidate the whole suite. Time, network and external
+  state are outside this model. Keep those tests out of the offline cache.
+
+This mode runs tsup under Bun, emits Web TypeScript once and uses esbuild
+to minify the Web and OpenKey bundles. JavaScript bytes and declaration
+ordering can differ. Use `bun run build:release` to make release artifacts.
+To check a suspected stale result, omit `--incremental` for fresh checks,
+or add `--force` to rebuild all targets too.
 
 ## What runs after an edit
 
@@ -98,7 +122,7 @@ CI compares the checked-out merge with its first parent. Locally, the
 default input is the working tree against HEAD, including untracked files.
 Workers pull another file when they finish. Timing records only affect order.
 `--prebuilt` is for CI after both the Web SDK and CoordinationOS vendor builds.
-Tests, docs and development servers never replay a cached success.
+Package test scripts, docs and development servers always run.
 
 Run the runner's own tests with
 `bash .github/scripts/run-private-tests.sh bun test scripts/smithers/`.

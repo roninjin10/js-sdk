@@ -177,6 +177,11 @@ tests affected by local changes since HEAD. Use `--base=origin/master` to includ
 committed changes, or `--dry-run` to see the selected files. An agent can run it
 once after each edit. It exits when the checks finish.
 
+Use `bun run ci:smithers` for the workspace and Web SDK checks together.
+For repeated checks on a trusted worker, add `--incremental`. This reuses
+successful offline results and builds CI artifacts. Run `bun run build:release`
+before packaging.
+
 ### Running tests
 
 ```bash
@@ -186,7 +191,7 @@ bun run test:web --jobs=4 --shard=1/3    # first of three machines
 ```
 
 Give each machine the same checkout and a different shard number. Each test
-file runs in a fresh process with a private home. The required Web SDK job
+file gets isolated globals and a private home. The required Web SDK job
 runs the full file list and the separate Playwright suite. See the
 [workspace runner](scripts/smithers/README.md) for cache and selection rules.
 

@@ -17,6 +17,8 @@ test("the ci CLI includes every workspace check and rejects partial filters", ()
     ordinary.map(task => ({ ...task, dependencies: task.dependencies.map(dep => dep === web ? vendor : dep) })));
   expect(ci.find(task => task.label === vendor).dependencies).toEqual([web]);
   expect(planFor("ci", "--filter=@tinycloud/cli").exitCode).not.toBe(0);
+  expect(planFor("build", "--incremental").exitCode).not.toBe(0);
+  expect(JSON.parse(planFor("ci", "--incremental").stdout.toString())).toEqual(ci);
 });
 
 test("a real tsup feed edit reaches the CLI through Core but leaves the Web bundle reusable", () => {
@@ -106,7 +108,7 @@ test("parallel test files get distinct temporary homes and leave none behind", (
   try {
     const web = join(cwd, "packages/web-sdk");
     mkdirSync(join(web, "tests"), { recursive: true });
-    for (const name of ["first", "second"]) {
+    for (const name of ["first", "second", "third", "fourth"]) {
       writeFileSync(join(web, "tests", name + ".test.ts"), `
         import { test, expect } from "bun:test";
         import { writeFileSync } from "node:fs";
@@ -121,14 +123,14 @@ test("parallel test files get distinct temporary homes and leave none behind", (
     const result = Bun.spawnSync([process.execPath, resolve("scripts/smithers/web-tests.mjs"),
       "--prebuilt", "--jobs=2", "--order=baseline"], { cwd });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    const paths = ["first", "second"].map(name => JSON.parse(readFileSync(join(web, name + ".txt"), "utf8")));
+    const paths = ["first", "second", "third", "fourth"].map(name => JSON.parse(readFileSync(join(web, name + ".txt"), "utf8")));
     const homes = paths.map(([home]) => home);
     const cache = paths[0][1];
     expect(cache).toContain("tinycloud-bun-compile.");
     expect(paths[1][1]).toBe(cache);
     expect(homes).not.toContain(cache);
     expect(existsSync(cache)).toBe(false);
-    expect(new Set(homes).size).toBe(2);
+    expect(new Set(homes).size).toBe(4);
     for (const home of homes) expect(existsSync(home)).toBe(false);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -136,7 +138,9 @@ test("parallel test files get distinct temporary homes and leave none behind", (
 });
 
 test("split Webpack builds keep all files, emit declarations once and report type errors", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "smithers-webpack-"));
+  const root = mkdtempSync(join(tmpdir(), "smithers-webpack-"));
+  const cwd = join(root, "packages/web-sdk");
+  mkdirSync(cwd, { recursive: true });
   const write = (file, text) => writeFileSync(join(cwd, file), text);
   try {
     symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
@@ -159,9 +163,10 @@ test("split Webpack builds keep all files, emit declarations once and report typ
       }));
     `);
     const stage = join(cwd, "stage");
+    const compiler = { SMITHERS_CI_MINIFY: "0" };
     const build = group => Bun.spawnSync(["node", require.resolve("webpack/bin/webpack.js"),
       "--mode", "production", "--config", resolve("scripts/smithers/webpack.cjs"), "--env", "group=" + group],
-      { cwd, env: { ...process.env, NODE_ENV: "production", SMITHERS_VENDOR_STAGE: stage } });
+      { cwd, env: { ...process.env, NODE_ENV: "production", SMITHERS_VENDOR_STAGE: stage, ...compiler } });
     const run = group => {
       const result = build(group);
       expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
@@ -191,7 +196,74 @@ test("split Webpack builds keep all files, emit declarations once and report typ
     const error = build("all");
     expect(error.exitCode).not.toBe(0);
     expect(error.stdout.toString() + error.stderr.toString()).toContain("TS2322");
+
+    Object.assign(compiler, { SMITHERS_CI_MINIFY: "1", SMITHERS_WEB_VERSION: "test", SMITHERS_EMIT: join(root, "js") });
+    const emit = () => Bun.spawnSync(["node", resolve("scripts/smithers/emit.cjs")],
+      { cwd, env: { ...process.env, ...compiler } });
+    const broken = emit();
+    expect(broken.exitCode).not.toBe(0);
+    expect(broken.stderr.toString()).toContain("TS2322");
+    for (const n of [41, 42]) {
+      rmSync(join(cwd, "dist"), { recursive: true, force: true });
+      write("src/other.ts", "export const value: number = " + n + "; console.log(value)");
+      const result = emit();
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      run("all");
+      const out = snapshot();
+      expect(Object.keys(out).sort()).toEqual(Object.keys(split).sort());
+      expect(out["dist/other.mjs"]).toContain(String(n));
+      expect(out["dist/other.cjs"]).toContain(String(n));
+    }
+    run("vendor");
+    expect(existsSync(join(stage, "vendor/index.cjs"))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("offline receipts require the same environment, fixture, build and test input and never cover integrations", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "smithers-offline-"));
+  try {
+    const web = join(cwd, "packages/web-sdk");
+    mkdirSync(join(web, "tests"), { recursive: true });
+    mkdirSync(join(cwd, "packages/operations/test-support"), { recursive: true });
+    mkdirSync(join(cwd, "scripts/smithers"), { recursive: true });
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ workspaces: ["packages/web-sdk"] }));
+    writeFileSync(join(web, "package.json"), JSON.stringify({ name: "@tinycloud/web-sdk" }));
+    const fixture = join(web, "tests/fixture.txt");
+    writeFileSync(fixture, "expected");
+    const ordinary = 'import {test,expect} from "bun:test"; test("offline",async()=>expect(await Bun.file("tests/fixture.txt").text()).toBe("expected"));';
+    for (const name of ["one", "two", "remote.integration"]) {
+      writeFileSync(join(web, "tests", name + ".test.ts"), ordinary);
+    }
+    function run(key = "one", env = "local") {
+      const args = ["--prebuilt", "--jobs=2", "--order=baseline"];
+      if (key) args.push("--offline-key=" + key);
+      const child = Bun.spawnSync([process.execPath, resolve("scripts/smithers/web-tests.mjs"), ...args],
+        { cwd, env: { ...process.env, TEST_STAGE: env } });
+      return { code: child.exitCode, log: child.stdout.toString() };
+    }
+    expect(run().log).not.toContain("REUSED ");
+    const warm = run();
+    expect(warm.code).toBe(0);
+    expect(warm.log.match(/^REUSED /gm)).toHaveLength(2);
+    expect(warm.log).toContain("PASS packages/web-sdk/tests/remote.integration.test.ts");
+    expect(warm.log).toContain('Web SDK cases {"pass":3,"skip":0,"fail":0}');
+    expect(run("").log).not.toContain("REUSED ");
+    writeFileSync(join(cwd, "bun.lock"), "changed");
+    expect(run().log).not.toContain("REUSED ");
+    expect(run("two").log).not.toContain("REUSED ");
+    expect(run("two", "changed").log).not.toContain("REUSED ");
+    writeFileSync(join(cwd, ".smithers-cache/web-success.json"), "{");
+    expect(run().log).not.toContain("REUSED ");
+    writeFileSync(fixture, "changed");
+    const broken = run();
+    expect(broken.code).toBe(1);
+    expect(broken.log).not.toContain("REUSED ");
+    writeFileSync(fixture, "expected");
+    writeFileSync(join(web, "tests/one.test.ts"), ordinary.replace("expected", "wrong"));
+    expect(run().code).toBe(1);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
-}, 60000);
+}, 30000);

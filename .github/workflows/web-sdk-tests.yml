@@ -1,6 +1,6 @@
 name: Web SDK tests
 
-# Runs every packages/web-sdk test file under Bun, one file per process:
+# Run every Web SDK test with isolated globals and a private home because
 # the files install conflicting global browser shims and module mocks.
 
 # No `paths:` filter on the triggers: this check is required by the master

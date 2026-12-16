@@ -1,7 +1,6 @@
 import { availableParallelism } from "node:os";
 
-// One plan for a warm worker. Like the separate GitHub jobs, verification
-// always executes, even if every build output can be restored.
+// One plan for a warm worker. Full CI runs all checks on every invocation.
 export function ciPlan(graph, base) {
   const checks = new Map();
   function add(label, dependencies, ...commands) {
@@ -21,16 +20,17 @@ export function ciPlan(graph, base) {
     [...reference, "typecheck"], [...reference, "test"]);
   add("ci#exports", [vendor], ["node", "--test", ".github/scripts/check-package-exports-exist.test.mjs"],
     ["node", ".github/scripts/check-package-exports-exist.mjs", "packages/web-sdk"]);
-  // Keep isolation per test. Neither the affected selector nor a previous
-  // test verdict can remove a file from this queue.
+  // Never use the affected selector for CI.
   add("ci#web", [vendor, "ci#exports"], ["bun", "scripts/smithers/web-tests.mjs",
     "--prebuilt", "--base=" + base, "--jobs=" + Math.min(12, availableParallelism())]);
   return checks;
 }
 
 export async function verify(label, commands) {
-  for (const argv of commands) {
+  const codes = await Promise.all(commands.map(async argv => {
     const child = Bun.spawn(argv, { stdout: "inherit", stderr: "inherit", stdin: "ignore" });
-    if (await child.exited !== 0) throw Error(label + " failed: " + argv.join(" "));
-  }
+    return child.exited;
+  }));
+  const failed = codes.findIndex(code => code !== 0);
+  if (failed !== -1) throw Error(label + " failed: " + commands[failed].join(" "));
 }
