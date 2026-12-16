@@ -26,7 +26,7 @@ const DEFAULT_CHAPTERS = [
   { id: '05', title: 'Delegation chains & ReCap', voice: 'eng memo', read: 7 },
   { id: '06', title: 'Sharing — portable bundles', voice: 'tour', read: 4 },
   { id: '07', title: 'Protocol version handshake', voice: 'eng memo', read: 3 },
-  { id: '08', title: 'Build topology — bun, turbo, wasm-pack', voice: 'field guide', read: 4 },
+  { id: '08', title: 'Build topology — bun, Smithers, wasm-pack', voice: 'field guide', read: 4 },
   { id: '09', title: 'Drift & rebuild — keeping this honest', voice: 'eng memo', read: 3 },
 ];
 const DEFAULT_ENDPOINTS = [

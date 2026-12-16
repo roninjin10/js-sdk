@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Makes bun.lock's workspace records carry the dependency specs the workspace manifests carry. `changeset version`
-// rewrites the internal pins in package.json, and bun 1.3.14 (the Release job's bun) does not rewrite them in bun.lock
+// rewrites the internal pins in package.json, and bun 1.3.14 does not rewrite them in bun.lock
 // on install, frozen or not: only the `version` lines follow. The CLI's prepack (release-shrinkwrap.mjs) reads the
 // specs from bun.lock, so a stale one fails the CLI release after its version commit is pushed (TC-4437).
 //
