@@ -92,6 +92,7 @@ jobs:
           key: smithers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: |
             smithers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
+            smithers-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build and lint every workspace package
         env:

@@ -48,10 +48,9 @@ async function run(args) {
   if (await child.exited !== 0) process.exit(1);
 }
 if (!values.prebuilt) {
-  await run(values.affected ? ["check"] : ["build", "--filter=@tinycloud/web-sdk..."]);
-  if (files.some(file => file.endsWith("/coordinationos-vendor.test.ts"))) {
-    await run(["--cwd", root, "build:coordinationos-vendor"]);
-  }
+  const args = values.affected ? ["check"] : ["build", "--filter=@tinycloud/web-sdk..."];
+  if (files.some(file => file.endsWith("/coordinationos-vendor.test.ts"))) args.push("--with-vendor");
+  await run(args);
 }
 
 // Each file gets fresh globals, mocks and a private HOME. Drain both pipes

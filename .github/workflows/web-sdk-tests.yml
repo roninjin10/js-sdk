@@ -122,19 +122,22 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .smithers-cache
-          key: smithers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          key: smithers-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: |
+            smithers-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
             smithers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
+            smithers-web-v1-${{ runner.os }}-${{ runner.arch }}-
+            smithers-v1-${{ runner.os }}-${{ runner.arch }}-
 
       # Tests import workspace packages through their dist exports; two JS
       # tests load web-sdk's own dist/index.cjs.
-      - name: Build web-sdk and its workspace dependencies
+      - name: Build web-sdk, its dependencies and the CoordinationOS vendor bundle
         if: steps.gate.outputs.run == 'true'
         env:
           BUILD_SETUP_ENABLED: "true"
           # web-sdk's webpack build exceeds Node's default ~2 GB heap (TC-2952).
           NODE_OPTIONS: --max-old-space-size=6144
-        run: bun run build --filter=@tinycloud/web-sdk...
+        run: bun run build --filter=@tinycloud/web-sdk... --with-vendor
 
       # A broken `exports` target (missing types file, subpath bundle never
       # emitted) only fails for consumers. Check the built package itself.
@@ -143,11 +146,6 @@ jobs:
         run: |
           node --test .github/scripts/check-package-exports-exist.test.mjs
           node .github/scripts/check-package-exports-exist.mjs packages/web-sdk
-
-      # coordinationos-vendor.test.ts imports the generated vendor bundle and manifest.
-      - name: Build the CoordinationOS vendor bundle
-        if: steps.gate.outputs.run == 'true'
-        run: bun run --cwd packages/web-sdk build:coordinationos-vendor
 
       - name: Run each web-sdk test file
         if: steps.gate.outputs.run == 'true'
@@ -162,6 +160,13 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         working-directory: packages/web-sdk
         run: bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun run test:e2e
+
+      - name: Save verified Web SDK outputs
+        if: github.ref == 'refs/heads/master' && steps.gate.outputs.run == 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .smithers-cache
+          key: smithers-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
 
       - name: Save Rust/Cargo cache
         if: steps.gate.outputs.run == 'true' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))

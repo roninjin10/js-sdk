@@ -66,20 +66,22 @@ test("a real Smithers cache repairs outputs, propagates edits and never caches t
   cpSync("scripts/smithers.mjs", join(dir, "scripts/smithers.mjs"));
   write("package.json", JSON.stringify({ private: true, workspaces: ["packages/*"] }));
   for (const path of ["bun.lock", "bunfig.toml", "tsconfig.base.json", ".eslintrc"]) write(path, "");
-  for (const name of ["base", "consumer", "unrelated"]) {
+  for (const name of ["base", "consumer", "unrelated", "web-sdk"]) {
     const pkg = "packages/" + name;
     mkdirSync(join(dir, pkg), { recursive: true });
     write(pkg + "/package.json", JSON.stringify({
-      name, dependencies: name === "consumer" ? { base: "workspace:*" } : {},
+      name: name === "web-sdk" ? "@tinycloud/web-sdk" : name, version: "1.0.0",
+      dependencies: name === "consumer" ? { base: "workspace:*" } : {},
       scripts: {
         build: "mkdir -p dist && cp input dist/output && echo " + name + " >> ../../runs",
         test: "echo test >> ../../runs",
+        "build:coordinationos-vendor": "mkdir -p dist/vendor && cp dist/output dist/vendor/bundle && echo vendor >> ../../runs",
       },
     }));
     write(pkg + "/input", name);
   }
   function run(command = "build", success = true) {
-    const result = Bun.spawnSync([process.execPath, "scripts/smithers.mjs", command], { cwd: dir });
+    const result = Bun.spawnSync([process.execPath, "scripts/smithers.mjs", ...command.split(" ")], { cwd: dir });
     if (success && result.exitCode) throw Error(result.stderr.toString());
     expect(result.exitCode === 0).toBe(success);
   }
@@ -96,9 +98,39 @@ test("a real Smithers cache repairs outputs, propagates edits and never caches t
   write("packages/base/input", "edited");
   run();
   expect(read("runs")).toBe("base\nconsumer\n");
+  run("build --with-vendor");
+  write("runs", "");
+  write("packages/web-sdk/dist/vendor/bundle", "tampered");
+  run("build --with-vendor");
+  expect(read("packages/web-sdk/dist/vendor/bundle")).toBe("web-sdk");
+  expect(read("runs")).toBe("");
+  write("packages/web-sdk/input", "changed");
+  run("build --with-vendor");
+  expect(read("runs")).toBe("web-sdk\nvendor\n");
+  expect(read("packages/web-sdk/dist/vendor/bundle")).toBe("changed");
+
+  const lock = version => JSON.stringify({
+    lockfileVersion: 1, configVersion: 0,
+    workspaces: { "packages/base": { name: "base", version } },
+    packages: { base: ["base@workspace:packages/base"] },
+  });
+  write("bun.lock", lock("1.0.0"));
+  run();
+  write("runs", "");
+  write("bun.lock", lock("1.1.0"));
+  const manifest = "packages/base/package.json";
+  write(manifest, JSON.stringify({ ...JSON.parse(read(manifest)), version: "1.1.0" }));
+  run();
+  expect(read("runs")).toBe("base\nconsumer\n");
+  write("runs", "");
+  const thirdParty = JSON.parse(lock("1.1.0"));
+  thirdParty.packages.library = ["library@2.0.0"];
+  write("bun.lock", JSON.stringify(thirdParty));
+  run();
+  expect(read("runs").trim().split("\n").sort()).toEqual(["base", "consumer", "unrelated", "web-sdk"]);
   run("test");
   run("test");
-  expect(read("runs").match(/test/g)).toHaveLength(6);
+  expect(read("runs").match(/test/g)).toHaveLength(8);
   rmSync(join(dir, "packages/base/input"));
   run("build", false);
   run("build", false);

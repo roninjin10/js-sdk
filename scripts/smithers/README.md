@@ -13,17 +13,25 @@ read its environment and the network. It has the same access as the user running
    including the extra Node SDK type dependency for Courier Channels. The default
    build limit is ten concurrent tasks. Use `--jobs=4` on a smaller machine.
 3. A cache key includes source bytes, lockfile, manifests, platform, tool versions,
-   relevant compiler environment variables and dependency keys. For tsup packages
+   relevant compiler environment variables and dependency keys. Bun copies each
+   workspace's version into the lockfile. When it matches the local manifest and
+   workspace link, only that package and its consumers need the version in their
+   keys. A third-party resolution change still invalidates the whole graph.
+   For tsup packages
    with explicit entries, [tsup.mjs](tsup.mjs) recognizes isolated Bun tests.
    Production references to tests or fixtures and computed imports keep the wider
    input set. The Web SDK build excludes its separate tests and e2e directories.
    Keep inputs current when changing a bundler or adding a code generator.
-4. Smithers compares output trees against their manifests and verifies stored blobs
+4. The Web SDK job adds `--with-vendor` to the build. Smithers verifies the
+   CoordinationOS bundle and manifest under `dist/vendor` after restoring the
+   parent Web SDK build. A local run requests that bundle only when a selected
+   test needs it.
+5. Smithers compares output trees against their manifests and verifies stored blobs
    before restoring a changed tree. The Rust build owns both WASM targets. The Node
    wrapper owns generated bindings and dist. Most packages own dist. Declare other
    output directories in `outputDirs` before adding a new build. The Workspace job
    saves the cache on master. A PR can read it. Deleting `.smithers-cache/` is safe.
-5. ESLint uses its content cache. Two review checks always run during an unfiltered
+6. ESLint uses its content cache. Two review checks always run during an unfiltered
    check. The first rejects [runtime dependencies at the root](https://github.com/TinyCloudLabs/js-sdk/pull/42#discussion_r2727539856).
    The second parses [standalone browser and worker imports](https://github.com/TinyCloudLabs/js-sdk/pull/511#discussion_r4262611468)
    as soon as Replica is ready. The bundled KV client is outside that standalone contract.

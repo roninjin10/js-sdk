@@ -9,7 +9,7 @@ const root = process.cwd();
 const cacheDirectory = ".smithers-cache";
 const { values, positionals: [command, ...extra] } = parseArgs({
   args: process.argv.slice(2), allowPositionals: true,
-  options: { filter: { type: "string", multiple: true }, jobs: { type: "string", default: "10" }, force: { type: "boolean" }, "dry-run": { type: "boolean" } },
+  options: { "with-vendor": { type: "boolean" }, filter: { type: "string", multiple: true }, jobs: { type: "string", default: "10" }, force: { type: "boolean" }, "dry-run": { type: "boolean" } },
 });
 if (extra.length || !["build", "check", "lint", "dev", "test", "doc", "doc:documenter"].includes(command)) {
   throw Error("Expected build, check, lint, dev, test, doc or doc:documenter");
@@ -18,6 +18,15 @@ const jobs = Number(values.jobs);
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 128) throw Error("Expected --jobs=1..128");
 const packages = workspaces();
 const targets = plan(packages, command, values.filter);
+const web = targets.get("@tinycloud/web-sdk#build");
+const vendorTask = "build:coordinationos-vendor";
+if (values["with-vendor"]) {
+  if (!web?.pkg.scripts[vendorTask] || !["check", "build"].includes(command)) {
+    throw Error("--with-vendor requires a Web SDK build");
+  }
+  const label = web.pkg.name + "#" + vendorTask;
+  targets.set(label, { ...web, label, task: vendorTask, dependencies: [web.label] });
+}
 if (values["dry-run"]) {
   console.log(JSON.stringify([...targets.values()].map(({ label, dependencies }) => ({ label, dependencies })), null, 2));
   process.exit(0);
@@ -76,10 +85,28 @@ const {
 const env = pattern => Object.fromEntries(Object.entries(process.env).filter(([name]) => pattern.test(name)));
 const environment = env(/^(NODE_OPTIONS|NODE_ENV|CI|SOURCE_DATE_EPOCH)$/);
 const files = [
-  "package.json", "bun.lock", "bunfig.toml", "tsconfig.base.json",
+  "package.json", "bunfig.toml", "tsconfig.base.json",
   "scripts/smithers.mjs", "scripts/smithers/graph.mjs", "scripts/smithers/runtime.mjs", "scripts/smithers/tsup.mjs",
 ];
+// Bun mirrors local package versions in workspaces. The package manifest
+// already keys the owning target and its consumers. Keep all resolution,
+// integrity, configuration and third-party changes global.
+function lockDigest() {
+  const raw = readFileSync("bun.lock", "utf8");
+  let lock;
+  try { lock = Bun.JSONC.parse(raw); } catch { return hash(raw); }
+  if (lock?.lockfileVersion !== 1 || lock.configVersion !== 0 || !lock.packages) return hash(raw);
+  for (const { name, dir } of packages.values()) {
+    const entry = lock.workspaces?.[dir];
+    if (!entry || entry.name !== name || lock.packages[name]?.[0] !== name + "@workspace:" + dir) continue;
+    const manifest = JSON.parse(readFileSync(dir + "/package.json", "utf8"));
+    if (typeof entry.version === "string" && entry.version === manifest.version) delete entry.version;
+  }
+  return hash(JSON.stringify(lock));
+}
+
 const shared = {
+  lock: lockDigest(),
   bun: Bun.version, node: versions[0], platform: process.platform, arch: process.arch, environment,
   files: Object.fromEntries(files.map(path => [path, digest(path)])),
 };
@@ -108,7 +135,9 @@ async function restore(key, dirs) {
 async function execute(label) {
   const { pkg, task, dependencies } = targets.get(label);
   if (!pkg.scripts[task] && !consumed.has(label)) return;
-  const source = inputs(pkg);
+  // The vendor target inherits the Web SDK source, webpack config,
+  // build scripts and transitive package keys via its build dependency.
+  const source = task === vendorTask ? {} : inputs(pkg);
   if (task === "lint") source.eslint = digest(".eslintrc");
   if (pkg.dir === "packages/sdk-rs") {
     for (const path of ["Cargo.lock", "Cargo.toml", "scripts/setup.sh"]) source[path] = digest(path);
@@ -122,8 +151,8 @@ async function execute(label) {
   const key = keyOf({ body: { label, shared }, inputs: source, layers, capabilities: [] });
   keys.set(label, key);
   if (!pkg.scripts[task]) return;
-  const dirs = task === "build" ? outputDirs(pkg.dir) : [];
-  const cacheable = ["build", "lint"].includes(task) && !process.env.BUILD_PATH && !process.env.ANALYZE;
+  const dirs = task === vendorTask ? [pkg.dir + "/dist/vendor"] : task === "build" ? outputDirs(pkg.dir) : [];
+  const cacheable = ["build", "lint", vendorTask].includes(task) && !process.env.BUILD_PATH && !process.env.ANALYZE;
   let output = cacheable && !values.force && await restore(key, dirs);
   if (output) hits++;
   else output = await runScript(label, pkg, task, dirs, cacheable, key);
