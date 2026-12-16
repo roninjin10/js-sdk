@@ -1,0 +1,70 @@
+{
+  "turbo": {
+    "n": 100,
+    "mean": 196.09384,
+    "median": 158.841,
+    "p95": 390.63,
+    "under30": 0,
+    "files": 15030
+  },
+  "before": {
+    "n": 100,
+    "mean": 115.5907,
+    "median": 63.2615,
+    "p95": 297.591,
+    "under30": 0,
+    "files": 15030
+  },
+  "scheduler": {
+    "n": 100,
+    "mean": 101.04603,
+    "median": 61.692499999999995,
+    "p95": 237.405,
+    "under30": 0,
+    "files": 15030,
+    "web_mean": 47.5512
+  },
+  "github": {
+    "n": 100,
+    "mean": 85.82026,
+    "median": 47.717,
+    "p95": 213.547,
+    "under30": 4,
+    "files": 15030,
+    "web_mean": 40.45487,
+    "faster_than_before": 95
+  },
+  "schedulerRebuilt": {
+    "n": 32,
+    "mean": 204.8515625,
+    "median": 201.8305,
+    "p95": 267.741,
+    "under30": 0,
+    "files": 4836
+  },
+  "schedulerReused": {
+    "n": 68,
+    "mean": 52.19636764705882,
+    "median": 50.6555,
+    "p95": 71.005,
+    "under30": 0,
+    "files": 10194
+  },
+  "githubRebuilt": {
+    "n": 32,
+    "mean": 180.87359375,
+    "median": 174.711,
+    "p95": 240.981,
+    "under30": 0,
+    "files": 4836
+  },
+  "githubReused": {
+    "n": 68,
+    "mean": 41.08927941176471,
+    "median": 38.8805,
+    "p95": 58.797,
+    "under30": 4,
+    "files": 10194
+  },
+  "case_counts_differ": []
+}
