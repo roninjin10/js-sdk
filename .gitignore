@@ -7,7 +7,7 @@ build
 /target
 /docs/atlas/
 .npmrc
-.smithers-cache
+.turbo
 .svelte-kit
 */dist/**/*
 

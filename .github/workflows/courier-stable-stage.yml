@@ -103,7 +103,7 @@ jobs:
       - name: Build
         run: |
           mapfile -t filters < <(node "$RUNNER_TEMP/route-scripts/courier-stable-stage.mjs" build-filters)
-          bun run build "${filters[@]}"
+          bunx turbo build "${filters[@]}"
         env:
           BUILD_SETUP_ENABLED: true
           NODE_OPTIONS: --max-old-space-size=6144

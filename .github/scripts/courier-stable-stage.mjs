@@ -16,7 +16,7 @@
 //   prepare                           (cwd = clean checkout of the plan's sourceSha) edit the manifests and commit
 //                                     deterministically, after the caller has settled bun.lock; prints the sha
 //   release-sha                       print the plan's releaseSha (the workflow checks out exactly this)
-//   build-filters                     the Smithers --filter arguments for the plan, one per line
+//   build-filters                     the turbo --filter arguments for the plan, one per line
 //   plan-flags                        GITHUB_OUTPUT lines for plan-dependent steps (node_release_check)
 //   verify-route                      dispatch on master at a master commit; the plan is sealed
 //   guard-route                       verify-route, and the release commit is the plan's (delta, manifests)
@@ -464,7 +464,7 @@ function git(args, cwd = process.cwd(), env = process.env) {
   return run("git", args, { cwd, env });
 }
 
-// The Smithers filters that build the plan's packages and what they build from, minus the plan's exclusions.
+// The turbo filters that build the plan's packages and what they build from, minus the plan's exclusions.
 export function buildFilters(plan) {
   return [...plan.packages.map((pkg) => `--filter=${pkg.name}...`), ...(plan.buildExclude ?? []).map((name) => `--filter=!${name}`)];
 }
