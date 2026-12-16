@@ -20,6 +20,10 @@ export function offlineReceipt(build, files) {
       else throw Error("Untracked link " + file);
     }
   }
+  for (const path of ["package.json", "bun.lock", "bunfig.toml", "tsconfig.base.json", ".env", ".env.local", ".env.test", ".env.test.local"]) {
+    try { tree.update(JSON.stringify([path, hash(readFileSync(path))])); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
   const packages = workspaces();
   const deps = new Set(["@tinycloud/web-sdk"]);
   for (const name of deps) {

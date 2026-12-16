@@ -195,3 +195,48 @@ test("split Webpack builds keep all files, emit declarations once and report typ
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 60000);
+
+test("offline receipts require the same environment, fixture, build and test input and never cover integrations", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "smithers-offline-"));
+  try {
+    const web = join(cwd, "packages/web-sdk");
+    mkdirSync(join(web, "tests"), { recursive: true });
+    mkdirSync(join(cwd, "packages/operations/test-support"), { recursive: true });
+    mkdirSync(join(cwd, "scripts/smithers"), { recursive: true });
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ workspaces: ["packages/web-sdk"] }));
+    writeFileSync(join(web, "package.json"), JSON.stringify({ name: "@tinycloud/web-sdk" }));
+    const fixture = join(web, "tests/fixture.txt");
+    writeFileSync(fixture, "expected");
+    const ordinary = 'import {test,expect} from "bun:test"; test("offline",async()=>expect(await Bun.file("tests/fixture.txt").text()).toBe("expected"));';
+    for (const name of ["one", "two", "remote.integration"]) {
+      writeFileSync(join(web, "tests", name + ".test.ts"), ordinary);
+    }
+    function run(key = "one", env = "local") {
+      const args = ["--prebuilt", "--jobs=2", "--order=baseline"];
+      if (key) args.push("--offline-key=" + key);
+      const child = Bun.spawnSync([process.execPath, resolve("scripts/smithers/web-tests.mjs"), ...args],
+        { cwd, env: { ...process.env, TEST_STAGE: env } });
+      return { code: child.exitCode, log: child.stdout.toString() };
+    }
+    expect(run().log).not.toContain("REUSED ");
+    const warm = run();
+    expect(warm.code).toBe(0);
+    expect(warm.log.match(/^REUSED /gm)).toHaveLength(2);
+    expect(warm.log).toContain("PASS packages/web-sdk/tests/remote.integration.test.ts");
+    expect(warm.log).toContain('Web SDK cases {"pass":3,"skip":0,"fail":0}');
+    expect(run("").log).not.toContain("REUSED ");
+    expect(run("two").log).not.toContain("REUSED ");
+    expect(run("two", "changed").log).not.toContain("REUSED ");
+    writeFileSync(join(cwd, ".smithers-cache/web-success.json"), "{");
+    expect(run().log).not.toContain("REUSED ");
+    writeFileSync(fixture, "changed");
+    const broken = run();
+    expect(broken.code).toBe(1);
+    expect(broken.log).not.toContain("REUSED ");
+    writeFileSync(fixture, "expected");
+    writeFileSync(join(web, "tests/one.test.ts"), ordinary.replace("expected", "wrong"));
+    expect(run().code).toBe(1);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30000);

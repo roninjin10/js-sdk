@@ -1,4 +1,4 @@
-"""Time one Smithers revision. Existing Turbo and original Smithers rows are pinned references."""
+"""Time the incremental CI command and independently audit every reused test."""
 import hashlib,json,os,re,shutil,subprocess as sp,time,sys
 from pathlib import Path
 here=Path(__file__).resolve().parent
@@ -8,7 +8,7 @@ root=work/"warm"
 results=work/os.environ.get("TRIAL_OUTPUT","results")
 results.mkdir(exist_ok=True)
 sample=json.loads((here/"sample.json").read_text())
-prior={r["pr"]:r for r in json.loads((here/"previous.json").read_text()) if r["arm"]=="smithers"}
+prior={r["pr"]:r for r in json.loads((here/"turbo-inventory.json").read_text())}
 control=os.environ.get('CONTROL')=="1"
 ids=list(map(int,os.environ.get('ONLY','').split()))
 batch=int(sys.argv[1])
@@ -25,11 +25,14 @@ if not root.exists():
     (root/"scripts/smithers/node_modules").symlink_to(source/"node_modules",target_is_directory=True)
 def checkout(sha):
     git(root,"checkout","--quiet","--force","--detach",sha)
-    git(root,"restore","--source=HEAD","--",".github/scripts/check-node-floor.mjs")
+    git(root,"restore","--source=HEAD","--",".github/scripts/check-node-floor.mjs",".github/scripts/cli-node20-smoke.mjs")
     assert git(root,"rev-parse","HEAD")==sha
     floor=root/".github/scripts/check-node-floor.mjs"
     assert hashlib.sha256(floor.read_bytes()).hexdigest()=="4b8ee0373500d51efae9af3dd13d656d5d1fff1fd6596878e078857365ec8172"
     shutil.copy(source/".github/scripts/check-node-floor.mjs",floor)
+    cli=root/".github/scripts/cli-node20-smoke.mjs"
+    assert hashlib.sha256(cli.read_bytes()).hexdigest()=="e1cbad902e59ba9f7891e009865cf186b147c16735baf2069628b3de4ac414e4"
+    shutil.copy(source/".github/scripts/cli-node20-smoke.mjs",cli)
     web=root/"packages/web-sdk/package.json"
     text=web.read_text()
     lint='"lint": "eslint --ext .ts src/"'
@@ -61,6 +64,8 @@ for i in indices:
     try:
         checkout(c["parent"])
         run("parentInstall",install)
+        for receipt in ("web-success.json","floor.json"):
+            (root/".smithers-cache"/receipt).unlink(missing_ok=True)
         run("parentCI","bun scripts/smithers.mjs ci --incremental --base=HEAD")
         checkout(c["head"])
         t=time.monotonic()
@@ -93,6 +98,11 @@ for i in indices:
             row['counts']=json.loads(re.search(r"^Web SDK cases (.*)$",log,re.M)[1])
             assert row["counts"]["pass"]>1000 and not row["counts"]["fail"]
         assert all(row[k]==ref[k] for k in ["files","inventory","skips"]), "inventory mismatch"
+        row["verified"]=re.findall(r"^\[smithers\] verified (ci#.*)$",log,re.M)
+        if "ci#cli" in row["verified"]:
+            run("auditCli","bun run smoke:cli-node20")
+        if "ci#reference" in row["verified"]:
+            run("auditReference","bun run --cwd apps/manage-key-reference-clients typecheck && bun run --cwd apps/manage-key-reference-clients test")
         if row["reused"]:
             audit=run("audit","bun scripts/smithers/web-tests.mjs --prebuilt --base=HEAD^ --jobs=4")
             audit_files=sorted(re.findall(r"^(PASS|SKIP|FAIL) packages/web-sdk/(tests/[^\n]+\.[tj]s)$",audit,re.M))

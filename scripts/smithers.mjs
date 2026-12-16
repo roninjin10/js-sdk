@@ -1,4 +1,3 @@
-import { declarationView, externalBuild } from "./smithers/types.mjs";
 import { readFileSync, readdirSync, existsSync, rmSync, mkdtempSync, cpSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -17,6 +16,9 @@ const { values, positionals: [action, ...extra] } = parseArgs({
 });
 const ci = action === "ci";
 if (values.incremental && !ci) throw Error("--incremental requires ci");
+// Release builds never select the faster CI compiler or its cached outputs.
+const incremental = !!values.incremental;
+process.env.SMITHERS_CI_MINIFY = incremental ? "1" : "0";
 const command = ci ? "check" : action;
 if (ci && values.filter) throw Error("ci requires the complete workspace");
 if (extra.length || !["build", "check", "lint", "dev", "test", "doc", "doc:documenter"].includes(command)) {
@@ -104,7 +106,7 @@ const environment = env(/^(NODE_OPTIONS|NODE_ENV|CI|SOURCE_DATE_EPOCH)$/);
 const files = [
   "package.json", "bunfig.toml", "tsconfig.base.json",
   "scripts/smithers.mjs", "scripts/smithers/graph.mjs", "scripts/smithers/runtime.mjs", "scripts/smithers/tsup.mjs",
-  "scripts/smithers/webpack.cjs", "scripts/smithers/native.cjs", "scripts/smithers/types.mjs", "scripts/smithers/emit.cjs", "scripts/smithers/precompiled.cjs",
+  "scripts/smithers/webpack.cjs", "scripts/smithers/native.cjs", "scripts/smithers/emit.cjs", "scripts/smithers/precompiled.cjs",
 ];
 // Bun mirrors local package versions in workspaces. The package manifest
 // already keys the owning target and its consumers. Keep all resolution,
@@ -132,7 +134,7 @@ const shared = {
 // producer in the middle of the graph used only a subset of the entries.
 const keys = new Map();
 const interfaces = new Map();
-const declarations = new Map();
+
 const consumed = new Set([...targets.values()].flatMap(t => t.dependencies));
 const cache = await openCache({ workspaceRoot: root, cacheDirectory });
 let hits = 0, ran = 0, restored = 0;
@@ -155,10 +157,31 @@ async function restore(key, dirs) {
   return record.output;
 }
 
+function nativeTsup(pkg) {
+  return incremental && /^tsup(?: --entry [a-z0-9./-]+)*$/.test(pkg.scripts.build) &&
+    !pkg.scripts.prebuild && !pkg.scripts.postbuild;
+}
+
 async function execute(label) {
   if (checks.has(label)) {
     const commands = checks.get(label);
-    if (values.incremental && !values.force) {
+    if (incremental && !values.force && !process.env.BUILD_PATH && !process.env.ANALYZE) {
+      if (label === "ci#cli" || label === "ci#reference") {
+        const inputsForCheck = label === "ci#cli"
+          ? { smoke: digest(".github/scripts/cli-node20-smoke.mjs") }
+          : inputs(packages.get("@tinycloud/manage-key-reference-clients"));
+        const layers = targets.get(label).dependencies.map(dep => keys.get(dep));
+        const runtime = hash(JSON.stringify([root, Bun.revision, Object.entries(process.env).sort()]));
+        const key = keyOf({ body: { label, shared, commands, runtime }, inputs: inputsForCheck, layers, capabilities: [] });
+        const record = await cache.get(key);
+        if (record?.key === key && record.label === label && record.exitOk && record.target === "Shell.Test") {
+          console.log("[smithers] verified " + label);
+          return;
+        }
+        await verify(label, commands);
+        await cache.put(key, { label, key, target: "Shell.Test", exitOk: true, output: [], storedAt: new Date().toISOString() }, { shared: false });
+        return;
+      }
       if (label === "ci#web") {
         // Key on the complete dependency graph, including the vendor build.
         const key = keyOf({ body: { label, shared }, inputs: {}, layers: [keys.get(vendorLabel)], capabilities: [] });
@@ -173,6 +196,8 @@ async function execute(label) {
   // The vendor target inherits the Web SDK source, webpack config,
   // build scripts and transitive package keys via its build dependency.
   const source = task === vendorTask ? {} : inputs(pkg);
+  if (incremental && pkg.dir === "packages/web-sdk" && !nativeWeb(pkg)) throw Error("Review Web build scripts before using --incremental");
+  if (task === "build" && nativeTsup(pkg)) source.tsupRuntime = "bun";
   if (task === "lint") source.eslint = digest(".eslintrc");
   if (pkg.dir === "packages/sdk-rs") {
     for (const path of ["Cargo.lock", "Cargo.toml", "scripts/setup.sh"]) source[path] = digest(path);
@@ -183,18 +208,15 @@ async function execute(label) {
     source.env = env(/^(REACT_APP_.*|BROWSERSLIST_ENV|PUBLIC_URL|BUILD_PATH|INLINE_RUNTIME_CHUNK|IMAGE_INLINE_SIZE_LIMIT|DISABLE_ESLINT_PLUGIN|ESLINT_NO_DEV_ERRORS|TSC_COMPILE_ON_ERROR)$/);
   }
   if (task === "build" && ["packages/web-sdk", "apps/openkey-example"].includes(pkg.dir)) {
-    source.nativeMinifier = process.env.SMITHERS_CI_MINIFY === "1";
+    source.nativeMinifier = incremental;
   }
   const full = dependencies.map(dep => keys.get(dep));
   const layers = dependencies.some(dep => interfaces.has(dep)) && usesWebSurface(pkg.dir, source)
     ? dependencies.map(dep => interfaces.get(dep) ?? keys.get(dep)) : full;
   const direct = layers === full;
-  const typeLayers = dependencies.map(dep => declarations.get(dep) ?? keys.get(dep));
-  const useTypes = task === "build" && externalBuild(pkg, source);
-  const identity = keyOf({ body: { label, shared }, inputs: source, layers, capabilities: [] });
-  const key = useTypes ? keyOf({ body: { label, shared, external: true }, inputs: source, layers: typeLayers, capabilities: [] }) : identity;
-  keys.set(label, direct ? identity : keyOf({ body: { label, shared }, inputs: source, layers: full, capabilities: [] }));
-  if (!direct) interfaces.set(label, identity);
+  const key = keyOf({ body: { label, shared }, inputs: source, layers, capabilities: [] });
+  keys.set(label, direct ? key : keyOf({ body: { label, shared }, inputs: source, layers: full, capabilities: [] }));
+  if (!direct) interfaces.set(label, key);
   if (!pkg.scripts[task]) return;
   // A vendor hit must restore the final declarations as well as the bundle.
   const dirs = task === vendorTask || task === "build" ? outputDirs(pkg.dir) : [];
@@ -202,11 +224,6 @@ async function execute(label) {
   let output = cacheable && !values.force && await restore(key, dirs);
   if (output) hits++;
   else output = await runScript(label, pkg, task, dirs, cacheable, key);
-
-  if (output && task === "build") {
-    const surface = declarationView(pkg, output, source);
-    if (surface) declarations.set(label, keyOf({ body: { label, surface }, inputs: {}, layers: typeLayers, capabilities: [] }));
-  }
 
   // Consumers can import sibling src files directly, or bundle transitive
   // dependencies. Keep both in the key alongside the exact output manifests.
@@ -227,6 +244,29 @@ async function execute(label) {
   if (label === "@tinycloud/replica#build" && ["check", "lint"].includes(command)) lintReplica();
 }
 
+function nativeWeb(pkg) {
+  return !pkg.scripts.prebuild && !pkg.scripts.postbuild &&
+    pkg.scripts.build === "rimraf dist && cross-env NODE_ENV=production webpack --mode production --config webpack.config.cjs" &&
+    !pkg.scripts["pre" + vendorTask] && !pkg.scripts["post" + vendorTask] &&
+    pkg.scripts[vendorTask] === "rimraf dist/vendor && cross-env NODE_ENV=production webpack --mode production --config webpack.coordinationos-vendor.config.cjs && bun scripts/build-coordinationos-vendor.ts";
+}
+
+async function emitWeb(options, label) {
+  options.env = { ...process.env, NODE_ENV: "production",
+    SMITHERS_EMIT: join(root, cacheDirectory, "web-emit"),
+    SMITHERS_WEB_VERSION: hash(JSON.stringify(shared)) };
+  rmSync(options.env.SMITHERS_EMIT, { recursive: true, force: true });
+  if (await Bun.spawn(["node", root + "/scripts/smithers/emit.cjs"], options).exited !== 0) throw Error(label + " failed");
+}
+
+async function compileVendor(options) {
+  const child = Bun.spawn(["bun", "run", "webpack", "--mode", "production", "--config",
+    root + "/scripts/smithers/webpack.cjs", "--env", "group=vendor"], {
+    ...options, env: { ...options.env, SMITHERS_VENDOR_STAGE: stagedVendor },
+  });
+  if (await child.exited !== 0) throw Error("Vendor build failed");
+}
+
 async function runScript(label, pkg, task, dirs, cacheable, key) {
   console.log("[smithers] run " + label);
   ran++;
@@ -236,26 +276,17 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }
   const options = { cwd: pkg.dir, stdout: "inherit", stderr: "inherit", stdin: "inherit" };
-  if (pkg.dir === "packages/web-sdk" && task === "build" && !pkg.scripts.prebuild && !pkg.scripts.postbuild &&
-      pkg.scripts.build === "rimraf dist && cross-env NODE_ENV=production webpack --mode production --config webpack.config.cjs") {
+  if (pkg.dir === "packages/web-sdk" && task === "build" && nativeWeb(pkg)) {
     rmSync(pkg.dir + "/dist", { recursive: true, force: true });
-    if (process.env.SMITHERS_CI_MINIFY === "1") {
-      options.env = { ...process.env, NODE_ENV: "production",
-        SMITHERS_EMIT: join(root, cacheDirectory, "web-emit"),
-        SMITHERS_WEB_VERSION: hash(JSON.stringify(shared)) };
-      rmSync(options.env.SMITHERS_EMIT, { recursive: true, force: true });
-      if (await Bun.spawn(["node", root + "/scripts/smithers/emit.cjs"], options).exited !== 0) throw Error(label + " failed");
-    }
-    const groups = jobs >= 3 && (availableParallelism() >= 8 || process.env.SMITHERS_CI_MINIFY === "1") ? ["esm", "cjs", "other"] : ["all"];
-    if (targets.has(vendorLabel) && jobs > groups.length && availableParallelism() >= 4 &&
-        !pkg.scripts["pre" + vendorTask] && !pkg.scripts["post" + vendorTask] &&
-        pkg.scripts[vendorTask] === "rimraf dist/vendor && cross-env NODE_ENV=production webpack --mode production --config webpack.coordinationos-vendor.config.cjs && bun scripts/build-coordinationos-vendor.ts") {
+    if (incremental) await emitWeb(options, label);
+    const groups = jobs >= 3 && (availableParallelism() >= 8 || incremental) ? ["esm", "cjs", "other"] : ["all"];
+    if (targets.has(vendorLabel) && (incremental || jobs > groups.length && availableParallelism() >= 4)) {
       // An existing record is only a hint to avoid speculative work. The
       // vendor task still verifies it and runs the original command on miss.
       const vendorKey = keyOf({ body: { label: vendorLabel, shared }, inputs: {}, layers: [key], capabilities: [] });
       if (!cacheable || values.force || !(await cache.get(vendorKey))) {
         stagedVendor = mkdtempSync(join(tmpdir(), "smithers-vendor-"));
-        groups.push("vendor");
+        if (jobs > groups.length) groups.push("vendor");
       }
     }
     const statuses = await Promise.all(groups.map(group =>
@@ -264,15 +295,22 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
           ...(options.env ?? process.env), NODE_ENV: "production", ...(group === "vendor" ? { SMITHERS_VENDOR_STAGE: stagedVendor } : {}),
         } }).exited));
     if (statuses.some(status => status !== 0)) throw Error(label + " failed");
-  } else if (task === vendorTask && stagedVendor) {
+    if (stagedVendor && !groups.includes("vendor")) await compileVendor(options);
+  } else if (task === vendorTask && (stagedVendor || (incremental && nativeWeb(pkg)))) {
+    // A Web cache hit can still have a missing or damaged vendor tree.
+    if (!stagedVendor) {
+      stagedVendor = mkdtempSync(join(tmpdir(), "smithers-vendor-"));
+      await emitWeb(options, label);
+      await compileVendor(options);
+    }
     // The Web task has already captured its unmodified output. Only this
     // task may publish the vendor files and update the public declarations.
     rmSync(pkg.dir + "/dist/vendor", { recursive: true, force: true });
     cpSync(stagedVendor, pkg.dir + "/dist", { recursive: true });
     if (await Bun.spawn(["bun", "scripts/build-coordinationos-vendor.ts"], options).exited !== 0) throw Error(label + " failed");
   } else {
-    const args = ["bun", "run", task];
-    if (process.env.SMITHERS_CI_MINIFY === "1" && pkg.dir === "apps/openkey-example" &&
+    const args = task === "build" && nativeTsup(pkg) ? ["bun", "--bun", "run", task] : ["bun", "run", task];
+    if (incremental && pkg.dir === "apps/openkey-example" &&
         task === "build" && pkg.scripts.build === "GENERATE_SOURCEMAP=false npx react-app-rewired build") {
       args.push("--config-overrides", root + "/scripts/smithers/native.cjs");
     }
