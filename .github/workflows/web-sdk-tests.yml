@@ -31,6 +31,8 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       # Only pull_request events can be skipped. push (master) and
       # workflow_dispatch always run the full suite.
@@ -149,7 +151,7 @@ jobs:
 
       - name: Run each web-sdk test file
         if: steps.gate.outputs.run == 'true'
-        run: bun run test:web --prebuilt --jobs=4
+        run: bun run test:web --prebuilt --jobs=4 --base=HEAD^
 
       - name: Install Playwright Chromium
         if: steps.gate.outputs.run == 'true'

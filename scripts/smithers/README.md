@@ -39,7 +39,12 @@ edits select the full suite. This is a local feedback command. Dynamic runtime
 behavior can escape static analysis, so CI retains every test file.
 
 `bun run test:web` assigns the largest files to the lightest shard first. Within
-a shard, previously failing files go first, then the longest observed runs.
+a shard, previous failures go first. The [Smithers classifier](vendor/README.md)
+can use up to half the first batch for likely failures. It looks at changed
+paths and test names. The rest run longest first. Use `--order=baseline`
+to disable predictions or [replay both orders](benchmark/README.md).
+CI compares the checked-out merge with its first parent. Locally, the
+default input is the working tree against HEAD, including untracked files.
 Workers pull another file when they finish. Timing records only affect order.
 `--prebuilt` is for CI after both the Web SDK and CoordinationOS vendor builds.
 Tests, docs and development servers never replay a cached success.

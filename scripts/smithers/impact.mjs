@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, posix } from "node:path";
 
-export function changes(base) {
+export function changes(base, committedOnly = false) {
   const git = args => execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 << 20 }).split("\0").filter(Boolean);
   const revision = git(["rev-parse", "--verify", "--end-of-options", base + "^{commit}"])[0].trim();
+  if (committedOnly) return git(["diff", "--name-only", "--no-renames", "-z", revision, "HEAD", "--"]);
   return [...new Set([
     ...git(["diff", "--name-only", "--no-renames", "-z", revision, "--"]),
     ...git(["ls-files", "-z", "--others", "--exclude-standard"]),

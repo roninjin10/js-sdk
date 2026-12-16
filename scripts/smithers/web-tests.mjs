@@ -2,10 +2,12 @@ import { availableParallelism } from "node:os";
 import { statSync, mkdirSync, renameSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { changes, impacted, shard } from "./impact.mjs";
+import { schedule } from "./order.mjs";
 
 const started = performance.now();
 const { values } = parseArgs({ args: process.argv.slice(2), options: {
   affected: { type: "boolean" }, base: { type: "string", default: "HEAD" },
+  order: { type: "string", default: "optimistic" },
   jobs: { type: "string" }, shard: { type: "string", default: "1/1" },
   "dry-run": { type: "boolean" }, prebuilt: { type: "boolean" },
 } });
@@ -15,15 +17,26 @@ const root = "packages/web-sdk";
 const tests = ["*.test.ts", "*.test.js", "*.bun.ts", "ui/*.test.ts"]
   .flatMap(pattern => [...new Bun.Glob(root + "/tests/" + pattern).scanSync(".")]);
 if (!tests.length) throw Error("No Web SDK tests found");
-const selected = values.affected ? await impacted(tests, changes(values.base)) : tests;
+let changed;
+if (values.affected || values.order === "optimistic") {
+  try { changed = changes(values.base, !values.affected && process.env.GITHUB_ACTIONS === "true"); }
+  catch (error) {
+    if (values.affected) throw error;
+    console.warn("Change list unavailable. Keeping the ordinary full test queue.");
+  }
+}
+const selected = values.affected ? await impacted(tests, changed) : tests;
 // Partition by a checkout-stable weight so different machines agree. Local
 // timing history can change execution order, never which shard owns a file.
 const sizes = new Map(selected.map(file => [file, statSync(file).size]));
-const files = shard(selected, values.shard, file => sizes.get(file));
+const partition = shard(selected, values.shard, file => sizes.get(file));
 const historyFile = ".smithers-cache/web-" + values.shard.replace("/", "-") + ".json";
 const history = await Bun.file(historyFile).json().catch(() => ({}));
 const estimate = file => history?.[file]?.duration ?? (100 + sizes.get(file) / 50);
-files.sort((a, b) => Number(!!history?.[b]?.failed) - Number(!!history?.[a]?.failed) || estimate(b) - estimate(a));
+const { queue: files, predictions } = schedule(partition, {
+  estimate, failed: file => !!history?.[file]?.failed, changed, jobs, order: values.order,
+});
+if (predictions.length) console.log("Smithers priority: " + predictions.join(", "));
 console.log("Web SDK: " + files.length + "/" + tests.length + " files, shard " + values.shard + ", " + jobs + " workers");
 if (values["dry-run"]) {
   console.log(files.join("\n"));
