@@ -1,0 +1,52 @@
+name: Matched SDK history with affected test replay
+on:
+  push:
+    branches: [benchmarks/sdk-affected-100]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'roninjin10/js-sdk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.19.4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-stable-Workspace-workspace-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-stable-Workspace-workspace-
+      - uses: ./.github/actions/install-wasm-pack
+      - name: Prepare pinned runner and verify historical objects
+        run: |
+          git cat-file -e 60396d31ee29c09b47a52ad553c6658d1f08285a^{commit}
+          bun install --frozen-lockfile --ignore-scripts
+          bun scripts/smithers.mjs check --dry-run > /dev/null
+          node -v && bun -v && rustc -V && df -h .
+      - name: Run paired workspace and Web SDK checks
+        run: python3 -u benchmarks/history/run.py ${{ matrix.batch }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.batch }}
+          path: ${{ runner.temp }}/results
+          if-no-files-found: error
