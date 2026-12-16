@@ -51,7 +51,7 @@
     "doc": "bun run doc:extractor && bun run doc:documenter",
     "doc:extractor": "api-extractor run --local --diagnostics",
     "doc:documenter": "api-documenter markdown -i temp -o ../../documentation/docs/web-sdk/api",
-    "lint": "eslint --ext .ts src/",
+    "lint": "eslint --ext .ts src/ --cache --cache-strategy content --cache-location ../../.smithers-cache/web-eslint",
     "lint:fix": "eslint --ext .ts src/ --fix",
     "clean": "rimraf dist && rimraf temp",
     "build:e2e-ui": "bun build ./e2e/fixtures/harness-entry.ts --target=browser --format=esm --splitting --outdir=./e2e/.build/ui",

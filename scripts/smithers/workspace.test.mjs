@@ -1,0 +1,147 @@
+import { expect, test } from "bun:test";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { outputDirs, plan, workspaces } from "./graph.mjs";
+import { lintReplica, lintRoot } from "./lint.mjs";
+import { impacted, shard } from "./impact.mjs";
+
+function temporary(run) {
+  const dir = mkdtempSync(join(tmpdir(), "sdk-workspace-"));
+  try { run(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("all workspaces, WASM wrappers and the channel type dependency are in the graph", () => {
+  const packages = workspaces();
+  const graph = plan(packages, "check");
+  for (const pkg of packages.values()) {
+    expect(graph.has(pkg.name + "#build")).toBe(true);
+    if (pkg.scripts.lint) expect(graph.has(pkg.name + "#lint")).toBe(true);
+  }
+  expect(graph.get("@tinycloud/courier-channels#build").dependencies).toContain("@tinycloud/node-sdk#build");
+  for (const platform of ["node", "web"]) {
+    expect(graph.get("@tinycloud/" + platform + "-sdk-wasm#build").dependencies).toContain("@tinycloud/sdk-rs#build");
+    expect(outputDirs("packages/sdk-rs")).toContain("packages/sdk-rs/" + platform + "-sdk-wasm");
+  }
+});
+
+test("release filters, app directories and test prerequisites", () => {
+  const packages = workspaces();
+  const graph = plan(packages, "build", ["@tinycloud/cli...", "!@tinycloud/web-sdk"]);
+  expect(graph.has("@tinycloud/sdk-rs#build")).toBe(true);
+  expect(graph.has("@tinycloud/web-sdk#build")).toBe(false);
+  expect(plan(packages, "build", ["./apps/web-sdk-example"]).has("@tinycloud/web-sdk#build")).toBe(true);
+  expect(plan(packages, "test", ["@tinycloud/vfs"]).get("@tinycloud/vfs#test").dependencies).toEqual(["@tinycloud/vfs#build"]);
+  expect(() => plan(packages, "build", ["typo"])).toThrow("Unknown workspace");
+});
+
+test("standalone browser modules cannot acquire a bare import through a chunk", () => temporary(dir => {
+  for (const name of ["browser", "replica.worker", "kv-storage.worker"]) {
+    writeFileSync(join(dir, name + ".js"), 'export * from "./chunk.js"');
+  }
+  const chunk = join(dir, "chunk.js");
+  writeFileSync(chunk, '// import "comment"\nexport const ok = true');
+  lintReplica(dir);
+  for (const statement of ['import "@tinycloud/sdk-services/kv/replication/prefix"', 'export * from "other"', 'import("lazy")']) {
+    writeFileSync(chunk, statement);
+    expect(() => lintReplica(dir)).toThrow("standalone bundle imports");
+  }
+  writeFileSync(chunk, 'import "../outside.js"');
+  expect(() => lintReplica(dir)).toThrow("outside replica dist");
+}));
+
+test("root tooling stays in devDependencies", () => {
+  lintRoot({ devDependencies: { tool: "1" } });
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+    expect(() => lintRoot({ [field]: { misplaced: "1" } })).toThrow("misplaced");
+  }
+});
+
+test("a real Smithers cache repairs outputs, propagates edits and never caches tests or failures", () => temporary(dir => {
+  const write = (file, contents) => writeFileSync(join(dir, file), contents);
+  const read = file => readFileSync(join(dir, file), "utf8");
+  symlinkSync(resolve("node_modules"), join(dir, "node_modules"), "dir");
+  cpSync(".github/scripts/run-private-tests.sh", join(dir, ".github/scripts/run-private-tests.sh"));
+  cpSync("scripts/smithers", join(dir, "scripts/smithers"), { recursive: true });
+  cpSync("scripts/smithers.mjs", join(dir, "scripts/smithers.mjs"));
+  write("package.json", JSON.stringify({ private: true, workspaces: ["packages/*"] }));
+  for (const path of ["bun.lock", "bunfig.toml", "tsconfig.base.json", ".eslintrc"]) write(path, "");
+  for (const name of ["base", "consumer", "unrelated"]) {
+    const pkg = "packages/" + name;
+    mkdirSync(join(dir, pkg), { recursive: true });
+    write(pkg + "/package.json", JSON.stringify({
+      name, dependencies: name === "consumer" ? { base: "workspace:*" } : {},
+      scripts: {
+        build: "mkdir -p dist && cp input dist/output && echo " + name + " >> ../../runs",
+        test: "echo test >> ../../runs",
+      },
+    }));
+    write(pkg + "/input", name);
+  }
+  function run(command = "build", success = true) {
+    const result = Bun.spawnSync([process.execPath, "scripts/smithers.mjs", command], { cwd: dir });
+    if (success && result.exitCode) throw Error(result.stderr.toString());
+    expect(result.exitCode === 0).toBe(success);
+  }
+  run();
+  write("runs", "");
+  write("packages/base/dist/output", "tampered");
+  write("packages/base/dist/stale", "stale");
+  rmSync(join(dir, "packages/consumer/dist"), { recursive: true });
+  run();
+  expect(read("runs")).toBe("");
+  expect(read("packages/base/dist/output")).toBe("base");
+  expect(read("packages/consumer/dist/output")).toBe("consumer");
+  expect(() => read("packages/base/dist/stale")).toThrow();
+  write("packages/base/input", "edited");
+  run();
+  expect(read("runs")).toBe("base\nconsumer\n");
+  run("test");
+  run("test");
+  expect(read("runs").match(/test/g)).toHaveLength(6);
+  rmSync(join(dir, "packages/base/input"));
+  run("build", false);
+  run("build", false);
+}), 30000);
+
+
+test("type edges, barrels, cycles, computed imports and deletes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "sdk-imports-"));
+  try {
+    mkdirSync(root + "/src");
+    mkdirSync(root + "/tests");
+    const write = (file, text) => writeFileSync(root + "/" + file, text);
+    write("src/type.ts", "export type X = string");
+    write("src/index.ts", 'export type { X } from "./type.js"; export * from "./cycle";');
+    write("src/cycle.ts", 'export * from "./index"');
+    write("tests/first.ts", 'import type { X } from "../src/index"');
+    write("tests/second.ts", 'const other = "unrelated"');
+    write("tests/third.ts", 'await import(variable)');
+    write("tests/fourth.ts", 'await import("../src/type")');
+    const tests = ["first", "second", "third", "fourth"].map(name => root + "/tests/" + name + ".ts");
+    expect(await impacted(tests, [root + "/src/type.ts"], root)).toEqual([tests[0], tests[2], tests[3]]);
+    expect(await impacted(tests, [tests[1]], root)).toEqual([tests[1]]);
+    expect(await impacted(tests, [root + "/src/missing.ts"], root)).toEqual(tests);
+    expect(await impacted(tests, ["bun.lock"], root)).toEqual(tests);
+    expect(await impacted(tests, [], root)).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("worker shards are disjoint, deterministic and exhaustive", () => {
+  const files = Array.from({ length: 153 }, (_, i) => String(i));
+  const assigned = Array.from({ length: 12 }, (_, i) => shard(files, (i + 1) + "/12", Number));
+  expect(assigned.flat().sort()).toEqual([...files].sort());
+  expect(shard([...files].reverse(), "3/12", Number)).toEqual(assigned[2]);
+  expect(() => shard(files, "0/5", Number)).toThrow("Invalid shard");
+});
+
+test("only isolated Bun test modules can be omitted from a tsup build", async () => {
+  const { testModule, canReachTests } = await import("./tsup.mjs");
+  expect(testModule('import { test } from "bun:test"; test("x", () => {});')).toBe(true);
+  expect(testModule('// import { test } from "bun:test"')).toBe(false);
+  expect(testModule('import "bun:test"; declare global { interface Window { extra: string } }')).toBe(false);
+  expect(canReachTests('export type { T } from "./feature.test"')).toBe(true);
+  expect(canReachTests('await import(variable)')).toBe(true);
+});
