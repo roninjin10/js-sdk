@@ -1,7 +1,7 @@
-name: Matched SDK history with affected test replay
+name: Full Smithers checks on 100 historical PRs
 on:
   push:
-    branches: [benchmarks/sdk-affected-100]
+    branches: [benchmarks/sdk-neon-100]
 permissions:
   contents: read
 jobs:
@@ -42,8 +42,8 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           bun scripts/smithers.mjs check --dry-run > /dev/null
           node -v && bun -v && rustc -V && df -h .
-      - name: Run paired workspace and Web SDK checks
-        run: python3 -u benchmarks/history/run.py ${{ matrix.batch }}
+      - name: Time the complete workspace and Web SDK suite
+        run: python3 -u benchmarks/history/trial.py ${{ matrix.batch }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

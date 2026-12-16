@@ -5,6 +5,21 @@ through its published planner, scheduler and artifact cache. The adapter in
 [smithers.mjs](../smithers.mjs) runs Bun scripts in the checkout. A build can
 read its environment and the network. It has the same access as the user running it.
 
+## Full checks on one worker
+
+After `bun install --frozen-lockfile`, run `bun run ci:smithers --base=HEAD^`
+on a merge checkout with the Workspace job's Node, Rust and wasm-pack setup.
+For local edits omit `--base`. Use `--dry-run` to inspect prerequisites.
+Smithers schedules the workspace build, lint, Node compatibility checks, CLI
+smoke test, reference clients, package exports, vendor build and Web SDK unit
+suite together. Browser tests and the runner's own tests are separate.
+
+Each Web test file runs in a fresh Bun process with its own temporary home.
+The queue uses up to 12 workers, limited by available CPUs. The base revision
+guides ordering only. Every file still runs on a fully cached build.
+The `[profile]` lines show elapsed time per task. Tasks overlap, so adding
+these times overstates the total.
+
 ## What runs after an edit
 
 1. The workspace job checks the syntax of changed JS and TypeScript before installing packages.
@@ -22,6 +37,13 @@ read its environment and the network. It has the same access as the user running
    Production references to tests or fixtures and computed imports keep the wider
    input set. The Web SDK build excludes its separate tests and e2e directories.
    Keep inputs current when changing a bundler or adding a code generator.
+   Core, Replica, Node, Web and OpenKey can reuse builds across edits confined
+   to the Services feed or migration entry. Services still rebuilds and
+   checks all types. Changes to any declaration, shared file or other entry
+   propagate. A direct reference or an unknown computed import in production
+   code disables this optimization. The CLI always receives the full key.
+   Review the consumer list in [graph.mjs](graph.mjs) if a plugin, generator
+   or alias starts reading these entries.
 4. The Web SDK job adds `--with-vendor` to the build. Smithers verifies the
    CoordinationOS bundle and manifest under `dist/vendor` after restoring the
    parent Web SDK build. A local run requests that bundle only when a selected
