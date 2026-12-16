@@ -19,25 +19,12 @@ if not root.exists():
     git(source,"clone","--quiet","--no-checkout","--shared",str(source),str(root))
     if (source/"target").is_dir():
         sp.run(["cp","-a","--reflink=auto",str(source/"target"),str(root/"target")],check=True)
-    (root/"scripts").mkdir(exist_ok=True)
-    shutil.copy(source/"scripts/smithers.mjs",root/"scripts")
-    shutil.copytree(source/"scripts/smithers",root/"scripts/smithers")
-    (root/"scripts/smithers/node_modules").symlink_to(source/"node_modules",target_is_directory=True)
+shutil.copy(source/"smithers.bun.json",root)
+cli="bun "+str(source/"benchmarks/candidate/cli.mjs")
 def checkout(sha):
     git(root,"checkout","--quiet","--force","--detach",sha)
-    git(root,"restore","--source=HEAD","--",".github/scripts/check-node-floor.mjs",".github/scripts/cli-node20-smoke.mjs")
     assert git(root,"rev-parse","HEAD")==sha
-    floor=root/".github/scripts/check-node-floor.mjs"
-    assert hashlib.sha256(floor.read_bytes()).hexdigest()=="4b8ee0373500d51efae9af3dd13d656d5d1fff1fd6596878e078857365ec8172"
-    shutil.copy(source/".github/scripts/check-node-floor.mjs",floor)
-    cli=root/".github/scripts/cli-node20-smoke.mjs"
-    assert hashlib.sha256(cli.read_bytes()).hexdigest()=="e1cbad902e59ba9f7891e009865cf186b147c16735baf2069628b3de4ac414e4"
-    shutil.copy(source/".github/scripts/cli-node20-smoke.mjs",cli)
-    web=root/"packages/web-sdk/package.json"
-    text=web.read_text()
-    lint='"lint": "eslint --ext .ts src/"'
-    assert text.count(lint)==1
-    web.write_text(text.replace(lint,lint[:-1]+' --cache --cache-strategy content --cache-location ../../.smithers-cache/web-eslint"'))
+    assert not git(root,"diff","--name-only","HEAD","--")
 def run(key,cmd):
     path=work/(results.name+'-'+key+'.txt')
     t=time.monotonic()
@@ -50,8 +37,6 @@ def run(key,cmd):
         print('\n'.join(l[:300] for l in text.splitlines()[-25:]),flush=True)
         raise RuntimeError(key+' failed')
     return text
-check="bun scripts/smithers.mjs check --with-vendor"
-vendor="bun scripts/smithers.mjs build --filter=@tinycloud/web-sdk... --with-vendor"
 install="bun install --frozen-lockfile"
 failed=[]
 for i in indices:
@@ -66,23 +51,14 @@ for i in indices:
         run("parentInstall",install)
         for receipt in ("web-success.json","floor.json"):
             (root/".smithers-cache"/receipt).unlink(missing_ok=True)
-        run("parentCI","bun scripts/smithers.mjs ci --incremental --base=HEAD")
+        run("parentCI",cli+" ci --incremental --base=HEAD")
         checkout(c["head"])
         t=time.monotonic()
-        run("syntax","bun scripts/smithers/impact.mjs HEAD^")
+        run("syntax",cli+" syntax HEAD^")
         run("headInstall",install)
-        if control:
-            run("floor","node --test .github/scripts/check-node-floor.test.mjs && bun run check:node-floor")
-            log=run("headBuildLint",check)
-            run("smoke","bun run smoke:cli-node20 && bun run --cwd apps/manage-key-reference-clients typecheck && bun run --cwd apps/manage-key-reference-clients test")
-            run("exports","node --test .github/scripts/check-package-exports-exist.test.mjs && node .github/scripts/check-package-exports-exist.mjs packages/web-sdk")
-            log+=run("vendor",vendor)
-            (root/".smithers-cache/web-1-1.json").unlink(missing_ok=True)
-            log+=run("tests","bun scripts/smithers/web-tests.mjs --prebuilt --jobs=4 --base=HEAD^")
-        else:
-            (root/".smithers-cache/web-1-1.json").unlink(missing_ok=True)
-            log=run("checks","bun scripts/smithers.mjs ci --incremental --base=HEAD^")
-            row["reused"]=re.findall(r"^REUSED (packages/web-sdk/tests/[^\n]+)$",log,re.M)
+        (root/".smithers-cache/web-1-1.json").unlink(missing_ok=True)
+        log=run("checks",cli+" ci --incremental --base=HEAD^")
+        row["reused"]=re.findall(r"^REUSED (packages/web-sdk/tests/[^\n]+)$",log,re.M)
         files=sorted(re.findall(r"^(PASS|SKIP|FAIL) packages/web-sdk/(tests/[^\n]+\.[tj]s)$",log,re.M))
         row.setdefault("reused", [])
         row["executed"]=len(files)
@@ -95,7 +71,7 @@ for i in indices:
         row["phases"]=re.findall(r"^\[profile\] (.*)",log,re.M)
         row["counts"]={s:sum(map(int,re.findall(r"^\s*(\d+) "+s+r"\s*$",log,re.M))) for s in ("pass","skip","fail")}
         if not control:
-            row['counts']=json.loads(re.search(r"^Web SDK cases (.*)$",log,re.M)[1])
+            row['counts']=json.loads(re.search(r"^Bun cases (.*)$",log,re.M)[1])
             assert row["counts"]["pass"]>1000 and not row["counts"]["fail"]
         assert all(row[k]==ref[k] for k in ["files","inventory","skips"]), "inventory mismatch"
         row["verified"]=re.findall(r"^\[smithers\] verified (ci#.*)$",log,re.M)
@@ -104,9 +80,9 @@ for i in indices:
         if "ci#reference" in row["verified"]:
             run("auditReference","bun run --cwd apps/manage-key-reference-clients typecheck && bun run --cwd apps/manage-key-reference-clients test")
         if row["reused"]:
-            audit=run("audit","bun scripts/smithers/web-tests.mjs --prebuilt --base=HEAD^ --jobs=4")
+            audit=run("audit",cli+" test-files --prebuilt --base=HEAD^ --jobs=4")
             audit_files=sorted(re.findall(r"^(PASS|SKIP|FAIL) packages/web-sdk/(tests/[^\n]+\.[tj]s)$",audit,re.M))
-            assert audit_files==files and json.loads(re.search(r"^Web SDK cases (.*)$",audit,re.M)[1])==row["counts"], "audit mismatch"
+            assert audit_files==files and json.loads(re.search(r"^Bun cases (.*)$",audit,re.M)[1])==row["counts"], "audit mismatch"
             row["audited"]=True
         print("RESULT",c['pr'],row["wall"],row["files"],row["counts"],"free GB",shutil.disk_usage(root).free//10**9,flush=True)
     except Exception as e:

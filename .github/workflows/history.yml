@@ -41,7 +41,7 @@ jobs:
         run: |
           git cat-file -e 60396d31ee29c09b47a52ad553c6658d1f08285a^{commit}
           bun install --frozen-lockfile --ignore-scripts
-          bun scripts/smithers.mjs check --dry-run > /dev/null
+          bun benchmarks/candidate/cli.mjs ci --dry-run > /dev/null
           nproc && lscpu && node -v && bun -v && rustc -V && df -h .
       - name: Time the complete workspace and Web SDK suite
         run: python3 -u benchmarks/history/trial.py ${{ matrix.batch }}
