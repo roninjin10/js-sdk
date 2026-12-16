@@ -7,12 +7,13 @@ permissions:
 jobs:
   compare:
     if: github.repository == 'roninjin10/js-sdk'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        batch: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        batch: [15]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,20 +34,20 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-stable-Workspace-workspace-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-stable-Workspace-workspace-
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-stable-Workspace-workspace-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-stable-Workspace-workspace-
       - uses: ./.github/actions/install-wasm-pack
       - name: Prepare pinned runner and verify historical objects
         run: |
           git cat-file -e 60396d31ee29c09b47a52ad553c6658d1f08285a^{commit}
           bun install --frozen-lockfile --ignore-scripts
           bun scripts/smithers.mjs check --dry-run > /dev/null
-          node -v && bun -v && rustc -V && df -h .
+          nproc && lscpu && node -v && bun -v && rustc -V && df -h .
       - name: Time the complete workspace and Web SDK suite
         run: python3 -u benchmarks/history/trial.py ${{ matrix.batch }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.batch }}
+          name: results-${{ matrix.os }}-${{ matrix.batch }}
           path: ${{ runner.temp }}/results
           if-no-files-found: error
