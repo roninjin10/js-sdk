@@ -1,28 +1,24 @@
-# Full checks across 100 SDK pull requests
+# Warm SDK checks across 100 pull requests
 
-[PR #2](https://github.com/roninjin10/js-sdk/pull/2) · [Per-PR timings](timings.csv) · [Summary](summary.json) · [Smithers runner](https://github.com/roninjin10/js-sdk/commit/0ea0ce3747c09b63f84bfb0b0065359933b982ee)
+[PR #2](https://github.com/roninjin10/js-sdk/pull/2) · [Per-merge timings](timings.csv) · [Summary](summary.json) · [SDK runner](https://github.com/roninjin10/js-sdk/commit/1bd5e6ebb10d869109b96e84e0d20d3e460ed065)
 
-## What was timed
+## How to read the result
 
-Each row in [sample.json](sample.json) identifies one numbered merge and its exact first parent. These are the 100 consecutive PRs from the history ending at dc0ef24c5. The upstream Workspace and Web SDK workflow definitions stayed fixed over that range.
+The comparison measures the time to check a change on a prepared GitHub Actions worker. The clock starts before the frozen install for Turbo and before the additional syntax preflight for Smithers and stops when the last required SDK check finishes and Web file results have been collected. It includes the frozen install, workspace builds and lint, Node API compatibility, Node 20 CLI smoke tests, reference client typecheck and tests, vendor build, package exports and Web SDK unit suite.
 
-I installed the runner separately and overlaid it onto each historical checkout. The original root manifest and frozen lockfile determine SDK dependencies. The Web ESLint command uses the PR’s content cache. Each parent gets an untimed install, build, lint and CoordinationOS vendor build. The merge starts with no test timing history.
+Each row uses one of the same 100 consecutive [merge and first-parent pairs](sample.json) through dc0ef24c5. The two upstream workflow definitions stayed fixed over that range. Both runs used 20 GitHub-hosted Ubuntu 24.04 jobs with five merges per job, Node 20.19.4 and Bun 1.4.1. They ran at different times on different CPUs. The result combines the runner, hardware, build settings, test parallelism and caching.
 
-The clock starts just before the merge’s syntax preflight. It covers frozen install, workspace build and lint, Node API compatibility, the Node 20 CLI smoke test, reference client typecheck and tests, package exports, the vendor build, every Web SDK unit test file and collection of file outcomes. A build hit still verifies the output tree. Every Web test file runs in a separate Bun process with its own temporary home. No test result is reused. The clock excludes queueing, provisioning, checkout, parent warmup, installing the runner itself, its own regression tests, browser tests and unrelated workflows.
-
-## GitHub Actions runs
-
-| Runner | Raw timings | Workflow |
+| Variant | First-parent warmup | GitHub workflow |
 | --- | --- | --- |
-| Turbo with serial Web tests | [Turbo](turbo.json) | [49793546418](https://github.com/roninjin10/js-sdk/actions/runs/49793546418) |
-| Smithers with four Web workers | [Smithers](smithers.json) | [49823731437](https://github.com/roninjin10/js-sdk/actions/runs/49823731437) · [Runner and benchmark code](https://github.com/roninjin10/js-sdk/tree/62f31001b68e526fa06396136ee0d69a574ef95e/benchmarks/history) |
+| [Turbo](turbo.json) on x64 | Install, build, lint and vendor build. Web tests run serially on the merge. | [49793546418](https://github.com/roninjin10/js-sdk/actions/runs/49793546418) |
+| [Smithers](smithers.json) on Arm64 | Frozen install and incremental CI on the parent. Up to four isolated Web test workers on the merge. | [49875561034](https://github.com/roninjin10/js-sdk/actions/runs/49875561034) |
 
-Both runs used 20 GitHub-hosted Ubuntu 24.04 jobs with five merges per job, Node 20.19.4 and Bun 1.4.1. The saved Turbo measurements came from a separate run. Machine speeds can vary. This comparison includes the change from serial to parallel test execution.
+I overlaid the [benchmark runner](https://github.com/roninjin10/js-sdk/blob/8e83f489ca41cf503c63a9e89fcba0b5b39a0ace/benchmarks/history/trial.py) onto each checkout. It uses historical SDK manifests and lockfiles, a separate installation of Smithers, content-based Web ESLint caching, and the PR’s Node compatibility and CLI scripts. The command is `bun scripts/smithers.mjs ci --incremental --base=HEAD^`. It checks cached build outputs against their manifests. The CI compiler can change minified JavaScript and declaration layout. This comparison measures test outcomes and does not establish release artifact equivalence.
 
-## Correctness and counting
+Queueing, checkout, runner and toolchain setup, parent warmup, separate audits, runner regression tests and Playwright are outside the timer. The numbers describe the warm command inside each job. The complete workflow takes longer.
 
-Run `python3 report.py` here to validate all rows and regenerate [the chart](timings.svg), CSV and summary from the raw records. Every PR contributes once to each mean. P95 uses nearest rank. Durations in the raw data and CSV are milliseconds. The summary uses seconds. Per-task profiles include concurrent work and cannot be summed to get wall time.
+## Independent checks
 
-The script compares SHA pairs, file counts, skipped paths and a SHA-256 digest of sorted Web test file paths and statuses. The saved baseline contains file outcomes only. Smithers also records per-suite Bun case counts. One credentials integration file is skipped per PR without its optional fixture. These checks cannot establish binary equivalence across all 100 PRs.
+The timed runs executed 5,503 Web files and reused 9,527 successful files. On the 64 merges with reuse, the driver then ran the full Web unit queue again and required identical file paths, statuses and case totals. It also rechecked all 50 CLI and 67 reference-client cache hits. Audit times are in the CSV. The optional credentials file was skipped on each merge. The baseline records file outcomes only.
 
-Each run uses the same ordered [sample](sample.json). The [Smithers driver](https://github.com/roninjin10/js-sdk/blob/62f31001b68e526fa06396136ee0d69a574ef95e/benchmarks/history/trial.py) runs batches 0–19 in separate workspaces.
+Run `python3 report.py` here to validate the paired SHAs, SHA-256 digests of sorted Web file paths and statuses, skips, audit records and required phases, and regenerate the [chart](timings.svg), CSV and summary. Each merge counts once. The summary reports seconds and nearest-rank p95. Raw records and CSV timings use milliseconds. Concurrent task durations overlap.
