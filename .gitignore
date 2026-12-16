@@ -32,3 +32,4 @@ packages/replica/dist/
 packages/courier/dist/
 packages/courier-channels/dist/
 packages/mcp/dist/
+/.smithers-cache/
