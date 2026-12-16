@@ -15,10 +15,19 @@ smoke test, reference clients, package exports, vendor build and Web SDK unit
 suite together. Browser tests and the runner's own tests are separate.
 
 Each Web test file runs in a fresh Bun process with its own temporary home.
+Workers share Bun's transpiler cache so a dependency compiled by the first
+file can be loaded by the next. The cache is deleted when the queue drains.
 The queue uses up to 12 workers, limited by available CPUs. The base revision
 guides ordering only. Every file still runs on a fully cached build.
 The `[profile]` lines show elapsed time per task. Tasks overlap, so adding
 these times overstates the total.
+
+On machines with at least eight CPUs, the Web SDK build runs the ESM root,
+CJS root and secondary bundles in separate processes. Use `--jobs=2` to
+keep them in one process. The Webpack adapter shares a type-checked
+`ts-loader` program across secondary bundles. The CJS root keeps its own
+program and writes the declarations for the main build. Recheck the loader
+context and compare emitted files on Webpack or `ts-loader` upgrades.
 
 ## What runs after an edit
 
@@ -44,10 +53,13 @@ these times overstates the total.
    code disables this optimization. The CLI always receives the full key.
    Review the consumer list in [graph.mjs](graph.mjs) if a plugin, generator
    or alias starts reading these entries.
-4. The Web SDK job adds `--with-vendor` to the build. Smithers verifies the
-   CoordinationOS bundle and manifest under `dist/vendor` after restoring the
-   parent Web SDK build. A local run requests that bundle only when a selected
-   test needs it.
+4. The Web SDK job adds `--with-vendor` to the build. On a miss, a spare
+   worker can build CoordinationOS into a temporary directory alongside the
+   main bundle. Smithers captures the main build before publishing the staged
+   files. The vendor compiler updates declarations outside `dist/vendor`,
+   so its cache record covers the complete final `dist` tree. Consumers
+   wait for publication. A local affected run requests that bundle only
+   when a selected test needs it.
 5. Smithers compares output trees against their manifests and verifies stored blobs
    before restoring a changed tree. The Rust build owns both WASM targets. The Node
    wrapper owns generated bindings and dist. Most packages own dist. Declare other

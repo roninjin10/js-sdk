@@ -11,7 +11,11 @@ test("the ci CLI includes every workspace check and rejects partial filters", ()
   }
   const ordinary = JSON.parse(planFor("check").stdout.toString());
   const ci = JSON.parse(planFor("ci").stdout.toString());
-  expect(ci.filter(task => !task.label.startsWith("ci#") && !task.label.endsWith(":coordinationos-vendor"))).toEqual(ordinary);
+  const web = "@tinycloud/web-sdk#build";
+  const vendor = web + ":coordinationos-vendor";
+  expect(ci.filter(task => !task.label.startsWith("ci#") && task.label !== vendor)).toEqual(
+    ordinary.map(task => ({ ...task, dependencies: task.dependencies.map(dep => dep === web ? vendor : dep) })));
+  expect(ci.find(task => task.label === vendor).dependencies).toEqual([web]);
   expect(planFor("ci", "--filter=@tinycloud/cli").exitCode).not.toBe(0);
 });
 
@@ -61,6 +65,7 @@ test("the combined gate has the same checks and no test filtering", async () => 
   const checks = ciPlan(graph, "HEAD^");
   expect([...checks.keys()].sort()).toEqual(["ci#cli", "ci#exports", "ci#node-floor", "ci#reference", "ci#web"]);
   expect(graph.get("ci#web").dependencies).toEqual([vendor, "ci#exports"]);
+  expect(graph.get("ci#exports").dependencies).toEqual([vendor]);
   expect(graph.get("ci#cli").dependencies).toEqual(["@tinycloud/cli#build"]);
   expect(checks.get("ci#web")[0]).toContain("--base=HEAD^");
   expect(checks.get("ci#web")[0]).not.toContain("--affected");
@@ -109,17 +114,84 @@ test("parallel test files get distinct temporary homes and leave none behind", (
           const { HOME, USERPROFILE, TC_HOME } = process.env;
           expect(USERPROFILE).toBe(HOME);
           expect(TC_HOME).toBe(HOME);
-          writeFileSync("${name}.txt", HOME);
+          writeFileSync("${name}.txt", JSON.stringify([HOME, process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH]));
         });
       `);
     }
     const result = Bun.spawnSync([process.execPath, resolve("scripts/smithers/web-tests.mjs"),
       "--prebuilt", "--jobs=2", "--order=baseline"], { cwd });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    const homes = ["first", "second"].map(name => readFileSync(join(web, name + ".txt"), "utf8"));
+    const paths = ["first", "second"].map(name => JSON.parse(readFileSync(join(web, name + ".txt"), "utf8")));
+    const homes = paths.map(([home]) => home);
+    const cache = paths[0][1];
+    expect(cache).toContain("tinycloud-bun-compile.");
+    expect(paths[1][1]).toBe(cache);
+    expect(homes).not.toContain(cache);
+    expect(existsSync(cache)).toBe(false);
     expect(new Set(homes).size).toBe(2);
     for (const home of homes) expect(existsSync(home)).toBe(false);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("split Webpack builds keep all files, emit declarations once and report type errors", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "smithers-webpack-"));
+  const write = (file, text) => writeFileSync(join(cwd, file), text);
+  try {
+    symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
+    write("package.json", JSON.stringify({ private: true }));
+    write("tsconfig.json", JSON.stringify({
+      include: ["src/*.ts"], compilerOptions: {
+        target: "ES2020", module: "ESNext", declaration: true, declarationMap: true,
+        types: [], skipLibCheck: true, outDir: "dist",
+      },
+    }));
+    mkdirSync(join(cwd, "src"));
+    write("src/index.ts", "export const n: number = 1");
+    write("src/other.ts", "export const value: number = 2");
+    write("webpack.config.cjs", `
+      const path = require("node:path");
+      module.exports = ["index.cjs", "index.mjs", "other.cjs", "other.mjs"].map(filename => ({
+        plugins: [], entry: "./src/" + filename.split(".")[0] + ".ts",
+        output: { path: path.resolve("dist"), filename },
+        module: { rules: [{ test: /\\.ts$/, use: "ts-loader" }] },
+      }));
+    `);
+    const stage = join(cwd, "stage");
+    const build = group => Bun.spawnSync(["node", require.resolve("webpack/bin/webpack.js"),
+      "--mode", "production", "--config", resolve("scripts/smithers/webpack.cjs"), "--env", "group=" + group],
+      { cwd, env: { ...process.env, NODE_ENV: "production", SMITHERS_VENDOR_STAGE: stage } });
+    const run = group => {
+      const result = build(group);
+      expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
+    };
+    write("webpack.coordinationos-vendor.config.cjs", `
+      const config = require("./webpack.config.cjs")[0];
+      config.output.path = require("node:path").resolve("dist/vendor");
+      module.exports = config;
+    `);
+    run("vendor");
+    expect(existsSync(join(stage, "vendor/index.cjs"))).toBe(true);
+    expect(existsSync(join(stage, "index.d.ts"))).toBe(true);
+    expect(existsSync(join(cwd, "dist/index.d.ts"))).toBe(false);
+    expect(existsSync(join(cwd, "dist/vendor/index.cjs"))).toBe(false);
+    run("other");
+    expect(existsSync(join(cwd, "dist/index.d.ts"))).toBe(false);
+    run("cjs");
+    run("esm");
+    const snapshot = () => Object.fromEntries([...new Bun.Glob("dist/*").scanSync(cwd)].map(file =>
+      [file, readFileSync(join(cwd, file), "utf8")]));
+    const split = snapshot();
+    expect(Object.keys(split)).toHaveLength(8);
+    rmSync(join(cwd, "dist"), { recursive: true });
+    run("all");
+    expect(snapshot()).toEqual(split);
+    write("src/other.ts", 'export const value: number = "type error"');
+    const error = build("all");
+    expect(error.exitCode).not.toBe(0);
+    expect(error.stdout.toString() + error.stderr.toString()).toContain("TS2322");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 60000);

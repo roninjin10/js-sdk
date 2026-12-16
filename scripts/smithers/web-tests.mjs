@@ -80,6 +80,9 @@ async function capture(stream, file) {
 const counts = { PASS: 0, SKIP: 0, FAIL: 0 };
 const cases = { pass: 0, skip: 0, fail: 0 };
 let next = 0;
+// Bun normally keeps compiled dependencies beneath HOME. Reuse only the
+// compiler's content cache for this invocation, never the home or verdict.
+const transpiler = mkdtempSync(join(tmpdir(), "tinycloud-bun-compile."));
 // Avoid three extra processes per file (bash, mktemp, rm) while preserving
 // run-private-tests.sh's contract. Never share a HOME, even within one worker.
 async function isolatedTest(file) {
@@ -89,6 +92,7 @@ async function isolatedTest(file) {
       cwd: root, stdout: "pipe", stderr: "pipe",
       env: {
         ...process.env, HOME: home, TC_HOME: home, USERPROFILE: home,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpiler,
         BUN_JSC_useConcurrentJIT: "0",
         OPENCREDENTIALS_FIXTURE_OPTIONAL: process.env.OPENCREDENTIALS_FIXTURE_OPTIONAL ?? "1",
       },
@@ -114,7 +118,11 @@ async function worker() {
     if (result !== "PASS" || process.env.GITHUB_ACTIONS) console.log("::group::" + file + "\n" + log + "\n::endgroup::");
   }
 }
-await Promise.all(Array.from({ length: Math.min(files.length, jobs) }, worker));
+try {
+  await Promise.all(Array.from({ length: Math.min(files.length, jobs) }, worker));
+} finally {
+  rmSync(transpiler, { recursive: true, force: true });
+}
 mkdirSync(".smithers-cache", { recursive: true });
 const tmp = historyFile + "." + process.pid;
 await Bun.write(tmp, JSON.stringify({ ...history, ...timings }));
