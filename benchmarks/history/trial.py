@@ -4,6 +4,7 @@ from pathlib import Path
 here=Path(__file__).resolve().parent
 source=Path(os.environ["GITHUB_WORKSPACE"])
 work=Path(os.environ["RUNNER_TEMP"])
+fresh=work/"fresh"
 root=work/"warm"
 results=work/os.environ.get("TRIAL_OUTPUT","results")
 results.mkdir(exist_ok=True)
@@ -16,11 +17,11 @@ indices=[i for n in ids for i,c in enumerate(sample) if c["pr"]==n] if ids else 
 def git(path,*args):
     return sp.check_output(["git",*args],cwd=path,text=True).strip()
 if not root.exists():
-    git(source,"clone","--quiet","--no-checkout","--shared",str(source),str(root))
+    git(fresh,"clone","--quiet","--no-checkout","--shared",str(fresh),str(root))
     if (source/"target").is_dir():
         sp.run(["cp","-a","--reflink=auto",str(source/"target"),str(root/"target")],check=True)
-shutil.copy(source/"smithers.bun.json",root)
-cli="bun "+str(source/"benchmarks/candidate/cli.mjs")
+shutil.copy(fresh/"smithers.bun.json",root)
+cli="bun "+str(fresh/"node_modules/@smthrs/bun-workspace/cli.mjs")
 def checkout(sha):
     git(root,"checkout","--quiet","--force","--detach",sha)
     assert git(root,"rev-parse","HEAD")==sha
