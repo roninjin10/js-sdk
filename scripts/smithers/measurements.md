@@ -68,3 +68,32 @@ Wall times from launching both commands through the last exit, including SSH,
 were 7.795, 6.542 and 6.548 s. The median was 10.4× faster than the serial
 loop. The comparison uses more hardware and excludes artifact transfer.
 It does not include Playwright or the separate vendor build.
+
+With five shards (three on the Air and two on the Pro) the times were
+8.647, 6.980 and 6.970 s. The extra processes did not help. Both arrangements
+matched the serial per-file inventory with zero duplicates or omissions.
+
+## Time to the first syntax diagnostic
+
+In disposable workspaces, append `export const syntaxFailure = ;` to
+`packages/<package>/src/index.ts` one package at a time, run the same command
+as the build comparison, then restore the file. Time from launch to the
+first compiler error or the preflight message naming the broken file.
+Both arms failed every probe. These are injected syntax errors, not type
+errors, runtime errors or historical CI failures.
+
+| Package | Turbo | Smithers |
+| --- | ---: | ---: |
+| VFS | 365 ms | 71 ms |
+| CLI | 406 ms | 61 ms |
+| SDK Core | 382 ms | 71 ms |
+| MCP | 413 ms | 61 ms |
+| Web SDK | 38,984 ms | 69 ms |
+
+The median fell from 406 to 69 ms (5.9×). Webpack made the mean much larger
+at 8.11 s versus 66 ms. The first Web SDK attempt failed after 75.1 s,
+but the timer missed webpack's `ERROR in` format and Turbo had additional
+cache misses. The table uses a paired rerun after warming the cache and
+correcting the diagnostic matcher. Each other package had a single paired run
+in this sweep. In a separate three-pair VFS probe the median times were
+381 and 54 ms.
