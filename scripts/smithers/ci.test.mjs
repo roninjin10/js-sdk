@@ -240,3 +240,43 @@ test("offline receipts require the same environment, fixture, build and test inp
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 30000);
+
+test("incremental declaration bundles repair missing outputs, check types and remove obsolete source", () => {
+  const root = mkdtempSync(join(tmpdir(), "smithers-emit-"));
+  const cwd = join(root, "packages/sdk-core");
+  const write = (file, text) => writeFileSync(join(cwd, file), text);
+  const cache = join(root, ".smithers-cache/declarations/sdk-core");
+  const build = () => Bun.spawnSync([process.execPath, resolve("scripts/smithers/declarations.mjs")], { cwd });
+  const run = () => {
+    const result = build();
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return readFileSync(join(cwd, "dist/index.d.ts"), "utf8");
+  };
+  try {
+    symlinkSync(resolve("node_modules"), join(root, "node_modules"), "dir");
+    mkdirSync(join(cwd, "src"), { recursive: true });
+    write("package.json", JSON.stringify({ name: "probe", type: "module", scripts: { build: "tsup" } }));
+    write("tsconfig.json", JSON.stringify({ include: ["src"], compilerOptions: {
+      target: "ES2020", module: "ESNext", moduleResolution: "bundler", types: [], skipLibCheck: true, strict: true,
+    } }));
+    write("tsup.config.ts", 'export default { entry: ["src/index.ts"], format: ["esm","cjs"], clean: true, dts: true }');
+    write("src/index.ts", 'export { value } from "./value"');
+    write("src/value.ts", "export const value: string = 'a'");
+    expect(run()).toContain("value: string");
+    rmSync(join(cache, "value.d.ts"));
+    expect(run()).toContain("value: string");
+    writeFileSync(join(cache, "state.tsbuildinfo"), "broken");
+    write("src/value.ts", "export const value: number = 1");
+    expect(run()).toContain("value: number");
+    write("src/value.ts", "export const value: number = 'wrong'");
+    const failed = build();
+    expect(failed.exitCode).not.toBe(0);
+    expect(failed.stderr.toString()).toContain("TS2322");
+    write("src/index.ts", "export const different = 2");
+    rmSync(join(cwd, "src/value.ts"));
+    expect(run()).toContain("different");
+    expect(existsSync(join(cache, "value.d.ts"))).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60000);

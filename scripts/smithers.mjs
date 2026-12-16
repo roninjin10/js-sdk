@@ -106,7 +106,7 @@ const environment = env(/^(NODE_OPTIONS|NODE_ENV|CI|SOURCE_DATE_EPOCH)$/);
 const files = [
   "package.json", "bunfig.toml", "tsconfig.base.json",
   "scripts/smithers.mjs", "scripts/smithers/graph.mjs", "scripts/smithers/runtime.mjs", "scripts/smithers/tsup.mjs",
-  "scripts/smithers/webpack.cjs", "scripts/smithers/native.cjs", "scripts/smithers/emit.cjs", "scripts/smithers/precompiled.cjs",
+  "scripts/smithers/webpack.cjs", "scripts/smithers/native.cjs", "scripts/smithers/emit.cjs", "scripts/smithers/declarations.mjs", "scripts/smithers/precompiled.cjs",
 ];
 // Bun mirrors local package versions in workspaces. The package manifest
 // already keys the owning target and its consumers. Keep all resolution,
@@ -256,7 +256,7 @@ async function emitWeb(options, label) {
     SMITHERS_EMIT: join(root, cacheDirectory, "web-emit"),
     SMITHERS_WEB_VERSION: hash(JSON.stringify(shared)) };
   rmSync(options.env.SMITHERS_EMIT, { recursive: true, force: true });
-  if (await Bun.spawn(["node", root + "/scripts/smithers/emit.cjs"], options).exited !== 0) throw Error(label + " failed");
+  if (await Bun.spawn(["bun", root + "/scripts/smithers/emit.cjs"], options).exited !== 0) throw Error(label + " failed");
 }
 
 async function compileVendor(options) {
@@ -309,10 +309,15 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
     cpSync(stagedVendor, pkg.dir + "/dist", { recursive: true });
     if (await Bun.spawn(["bun", "scripts/build-coordinationos-vendor.ts"], options).exited !== 0) throw Error(label + " failed");
   } else {
-    const args = task === "build" && nativeTsup(pkg) ? ["bun", "--bun", "run", task] : ["bun", "run", task];
+    let args = ["bun", "run", task];
+    if (task === "build" && nativeTsup(pkg)) {
+      args = ["packages/sdk-core", "packages/node-sdk", "packages/operations", "packages/mcp"].includes(pkg.dir)
+        ? ["bun", root + "/scripts/smithers/declarations.mjs"] : ["bun", "--bun", "run", task];
+    }
     if (incremental && pkg.dir === "apps/openkey-example" &&
-        task === "build" && pkg.scripts.build === "GENERATE_SOURCEMAP=false npx react-app-rewired build") {
-      args.push("--config-overrides", root + "/scripts/smithers/native.cjs");
+        task === "build" && !pkg.scripts.prebuild && !pkg.scripts.postbuild && pkg.scripts.build === "GENERATE_SOURCEMAP=false npx react-app-rewired build") {
+      args = ["bun", "run", "react-app-rewired", "build", "--config-overrides", root + "/scripts/smithers/native.cjs"];
+      options.env = { ...process.env, GENERATE_SOURCEMAP: "false" };
     }
     if (task === "test") args.unshift("bash", root + "/.github/scripts/run-private-tests.sh");
     const child = Bun.spawn(args, options);
