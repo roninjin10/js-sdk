@@ -1,12 +1,12 @@
 import { availableParallelism } from "node:os";
 import { statSync, mkdirSync, renameSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { changes, impacted, shard } from "./impact.mjs";
+import { changes, explain, shard } from "./impact.mjs";
 import { schedule } from "./order.mjs";
 
 const started = performance.now();
 const { values } = parseArgs({ args: process.argv.slice(2), options: {
-  affected: { type: "boolean" }, base: { type: "string", default: "HEAD" },
+  explain: { type: "boolean" }, affected: { type: "boolean" }, base: { type: "string", default: "HEAD" },
   order: { type: "string", default: "optimistic" },
   jobs: { type: "string" }, shard: { type: "string", default: "1/1" },
   "dry-run": { type: "boolean" }, prebuilt: { type: "boolean" },
@@ -25,7 +25,9 @@ if (values.affected || values.order === "optimistic") {
     console.warn("Change list unavailable. Keeping the ordinary full test queue.");
   }
 }
-const selected = values.affected ? await impacted(tests, changed) : tests;
+if (values.explain && !values.affected) throw Error("--explain requires affected");
+const impact = values.affected ? await explain(tests, changed) : undefined;
+const selected = impact?.selected ?? tests;
 // Partition by a checkout-stable weight so different machines agree. Local
 // timing history can change execution order, never which shard owns a file.
 const sizes = new Map(selected.map(file => [file, statSync(file).size]));
@@ -38,8 +40,12 @@ const { queue: files, predictions } = schedule(partition, {
 });
 if (predictions.length) console.log("Smithers priority: " + predictions.join(", "));
 console.log("Web SDK: " + files.length + "/" + tests.length + " files, shard " + values.shard + ", " + jobs + " workers");
+if (values.explain) {
+  if (impact.full) console.log("Running every file because " + impact.full);
+  else for (const file of files) console.log(file + " — " + impact.reasons.get(file).join(", "));
+}
 if (values["dry-run"]) {
-  console.log(files.join("\n"));
+  if (!values.explain || impact.full) console.log(files.join("\n"));
   process.exit(0);
 }
 

@@ -38,13 +38,22 @@ read its environment and the network. It has the same access as the user running
 
 ## Test selection
 
-`bun run affected` selects Web SDK unit tests only. A test-only edit selects the
-changed test files. For Web SDK source edits the TypeScript preprocessor follows
-imports, type imports, re-exports, literal dynamic imports and require calls.
-Readers with computed imports or file reads are included conservatively. Changes
-outside the recognized Web SDK source and test trees, deleted files and declaration
-edits select the full suite. This is a local feedback command. Dynamic runtime
-behavior can escape static analysis, so CI retains every test file.
+Run `bun run affected` after an edit. The command checks the workspace build
+and lint cache, then runs the selected Web SDK files. Use
+`bun run affected --base=origin/master --dry-run --explain` to inspect
+selection for the whole branch, including uncommitted edits.
+
+The [Bun adapter](impact-graph.mjs) uses the project's TypeScript compiler.
+It follows aliases, re-exports, type imports, tests importing other tests,
+fixture paths and workspace builds. It caches syntax by file content and
+compiler and parser versions. Each invocation resolves imports again so a
+new file or a changed alias can redirect an existing import.
+
+An unresolved import or a computed read keeps its readers in the queue.
+A shared preload change, lockfile edit or analysis failure selects the full
+suite. A one-test edit can therefore run more files than before. Static
+analysis can miss runtime behavior. CI runs the full suite whenever the Web SDK
+job applies. The classifier only changes the order.
 
 `bun run test:web` assigns the largest files to the lightest shard first. Within
 a shard, previous failures go first. The [Smithers classifier](vendor/README.md)

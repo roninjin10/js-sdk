@@ -1,4 +1,4 @@
-# Does the agent see the first failure sooner?
+# Time to first failure across 67 Web SDK runs
 
 ```sh
 bun scripts/smithers/benchmark/replay.mjs

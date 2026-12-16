@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, posix } from "node:path";
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { resolve } from "node:path";
 
 export function changes(base, committedOnly = false) {
   const git = args => execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 << 20 }).split("\0").filter(Boolean);
@@ -12,46 +12,72 @@ export function changes(base, committedOnly = false) {
   ])];
 }
 
-// The compiler's preprocessor retains type imports, re-exports, require and
-// literal import(). For computed paths and file reads we select the reader
-// conservatively. A dependency/config edit or deletion selects the full suite.
-export async function impacted(tests, changed, root = "packages/web-sdk") {
-  if (!changed.length) return [];
-  if (changed.some(path => !path.startsWith(root + "/") || !existsSync(path) ||
-      !/\/(src|tests)\/.*\.[cm]?[jt]sx?$/.test(path) || path.endsWith(".d.ts"))) return tests;
-  if (changed.every(path => tests.includes(path))) return tests.filter(path => changed.includes(path));
-
-  const { default: ts } = await import("typescript");
-  const reverse = new Map();
-  const seen = new Set();
-  const dirty = new Set(changed);
-  function scan(file) {
-    if (seen.has(file)) return;
-    seen.add(file);
-    const source = readFileSync(file, "utf8");
-    if (/\b(?:readFileSync|readFile|Bun\.file|import\.meta\.glob)\b|\b(?:import|require)\s*\((?!\s*["'])/.test(source)) dirty.add(file);
-    const info = ts.preProcessFile(source, true, true);
-    for (const { fileName } of [...info.importedFiles, ...info.referencedFiles]) {
-      if (fileName.startsWith("@tinycloud/web-sdk") || fileName.includes("/dist/")) dirty.add(file);
-      if (!fileName.startsWith(".")) continue;
-      const path = posix.join(dirname(file), fileName);
-      if (!path.startsWith(root + "/src/") && !path.startsWith(root + "/tests/")) {
-        dirty.add(file);
-        continue;
-      }
-      const stem = path.replace(/\.[cm]?jsx?$/, "");
-      const dep = [stem + ".ts", stem + ".tsx", stem + ".mts", stem + ".cts", path,
-        stem + ".js", stem + ".jsx", stem + "/index.ts", stem + "/index.tsx", stem + "/index.js"]
-        .find(p => /\.[cm]?[jt]sx?$/.test(p) && existsSync(p));
-      if (!dep) { dirty.add(file); continue; }
-      if (!reverse.has(dep)) reverse.set(dep, new Set());
-      reverse.get(dep).add(file);
-      scan(dep);
+// Only syntax is reusable. The same import can resolve to a new file after
+// an edit to tsconfig, a package manifest, or a sibling on disk.
+async function syntaxCache(ts, scan) {
+  const path = ".smithers-cache/web-syntax.json";
+  const hash = text => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+  const version = ts.version + ":" + hash(readFileSync(import.meta.dir + "/impact-graph.mjs"));
+  const saved = await Bun.file(path).json().catch(() => null);
+  const previous = saved?.version === version && typeof saved.data === "string" &&
+    saved.digest === hash(saved.data) ? JSON.parse(saved.data) : {};
+  const rows = {};
+  let misses = 0;
+  function parse(ts, file, text) {
+    const digest = hash(text);
+    const row = previous[file];
+    if (row?.digest === digest) {
+      rows[file] = row;
+      return { ...row, imports: new Map(row.imports) };
     }
+    misses++;
+    const syntax = scan(ts, file, text);
+    rows[file] = { ...syntax, digest, imports: [...syntax.imports] };
+    return syntax;
   }
-  tests.forEach(scan);
-  for (const path of dirty) for (const parent of reverse.get(path) ?? []) dirty.add(parent);
-  return tests.filter(path => dirty.has(path));
+  async function save() {
+    if (!misses && Object.keys(previous).length === Object.keys(rows).length) return;
+    const data = JSON.stringify(rows);
+    const tmp = path + "." + process.pid;
+    await Bun.write(tmp, JSON.stringify({ version, digest: hash(data), data }), { createPath: true });
+    renameSync(tmp, path);
+  }
+  return { parse, save };
+}
+
+// Keep the public selection API small. The CLI can also show reasons with --explain.
+export async function impacted(tests, changed, root) {
+  return (await explain(tests, changed, root)).selected;
+}
+
+export async function explain(tests, changed, root = "packages/web-sdk") {
+  if (!changed.length) return { selected: [], reasons: new Map() };
+  try {
+    const global = changed.find(path => ["bun.lock", "bunfig.toml", "package.json", "tsconfig.base.json",
+      root + "/bunfig.toml", root + "/tsconfig.json", root + "/package.json"].includes(path));
+    if (global) return { selected: [...tests], full: global + " is shared by every test", reasons: new Map() };
+    const [{ default: ts }, { buildGraph, scan, select }, { workspaces, outputDirs }] = await Promise.all([
+      import("typescript"), import("./impact-graph.mjs"), import("./graph.mjs"),
+    ]);
+    const workspace = workspaces();
+    const outputs = [...workspace.values()].flatMap(pkg => outputDirs(pkg.dir).map(dir => [dir, pkg.name]));
+    // Bun preloads these into every test process started under either directory.
+    const shared = [];
+    for (const dir of new Set([".", root])) {
+      const file = resolve(dir, "bunfig.toml");
+      if (!existsSync(file)) continue;
+      const config = Bun.TOML.parse(readFileSync(file, "utf8"));
+      for (const entry of [config.preload, config.test?.preload].flat()) if (typeof entry === "string") shared.push(resolve(dir, entry));
+    }
+    // The Web SDK build does not read its tests or e2e directories. See inputs() in ../smithers.mjs.
+    const buildExcludes = root === "packages/web-sdk" ? [root + "/tests", root + "/e2e"] : [];
+    const cache = root === "packages/web-sdk" ? await syntaxCache(ts, scan) : undefined;
+    const modules = buildGraph(ts, [...tests, ...shared], { root, workspace, outputs, parse: cache?.parse });
+    await cache?.save().catch(error => console.warn("Could not save the syntax cache", error.message));
+    return select(modules, tests, changed, { root, workspace, buildExcludes, shared });
+  } catch (error) {
+    return { selected: [...tests], full: "impact analysis failed (" + (error?.message ?? error) + ")", reasons: new Map() };
+  }
 }
 
 // Deterministic largest-first partitioning lets separate machines share the

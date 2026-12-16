@@ -152,7 +152,7 @@ test("type edges, barrels, cycles, computed imports and deletes", async () => {
     write("tests/fourth.ts", 'await import("../src/type")');
     const tests = ["first", "second", "third", "fourth"].map(name => root + "/tests/" + name + ".ts");
     expect(await impacted(tests, [root + "/src/type.ts"], root)).toEqual([tests[0], tests[2], tests[3]]);
-    expect(await impacted(tests, [tests[1]], root)).toEqual([tests[1]]);
+    expect(await impacted(tests, [tests[1]], root)).toEqual([tests[1], tests[2]]);
     expect(await impacted(tests, [root + "/src/missing.ts"], root)).toEqual(tests);
     expect(await impacted(tests, ["bun.lock"], root)).toEqual(tests);
     expect(await impacted(tests, [], root)).toEqual([]);
@@ -160,6 +160,59 @@ test("type edges, barrels, cycles, computed imports and deletes", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("changed test modules reach callers and computed readers", async () => {
+  const root = mkdtempSync(join(tmpdir(), "sdk-callers-"));
+  try {
+    mkdirSync(root + "/tests");
+    const tests = ["shared", "importer", "reader", "other"].map(name => root + "/tests/" + name + ".test.ts");
+    writeFileSync(tests[0], "export const value = 1");
+    writeFileSync(tests[1], 'import { value } from "./shared.test.ts?fresh"');
+    writeFileSync(tests[2], 'import { readFileSync as read } from "node:fs"; read(process.env.INPUT)');
+    writeFileSync(tests[3], 'const url = new URL("https://example.org"); let uninitialized: string;');
+    expect(await impacted(tests, [tests[0]], root)).toEqual(tests.slice(0, 3));
+    expect(await impacted(tests, [".github/release-scope.json"], root)).toEqual([tests[2]]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the warm syntax cache follows path aliases, new resolutions and changed imports", () => temporary(dir => {
+  const root = "packages/web-sdk";
+  const write = (path, text) => writeFileSync(join(dir, root, path), text);
+  mkdirSync(join(dir, root, "src"), { recursive: true });
+  mkdirSync(join(dir, root, "tests"));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ workspaces: [root] }));
+  write("package.json", JSON.stringify({ name: "@tinycloud/web-sdk" }));
+  const config = target => write("tsconfig.json", JSON.stringify({
+    compilerOptions: { paths: { "@lib/*": ["./src/" + target + "/*"] } },
+  }));
+  for (const target of ["a", "b"]) {
+    mkdirSync(join(dir, root, "src", target));
+    write("src/" + target + "/leaf.ts", "export const leaf = 1");
+  }
+  const tests = ["first", "second"].map(name => root + "/tests/" + name + ".test.ts");
+  write("tests/first.test.ts", 'import "@lib/leaf"');
+  write("tests/second.test.ts", "export {}");
+  const adapter = JSON.stringify(resolve("scripts/smithers/impact.mjs"));
+  const selected = () => {
+    const result = Bun.spawnSync([process.execPath, "-e",
+      'import { impacted } from ' + adapter + ';console.log(JSON.stringify(await impacted(' +
+        JSON.stringify(tests) + ', ["packages/web-sdk/src/a/leaf.ts"])))'], { cwd: dir });
+    if (result.exitCode) throw Error(result.stderr.toString());
+    return JSON.parse(result.stdout.toString());
+  };
+  config("a");
+  expect(selected()).toEqual([tests[0]]);
+  const cache = join(dir, ".smithers-cache/web-syntax.json");
+  expect(JSON.parse(readFileSync(cache, "utf8")).digest).toBeString();
+  config("b");
+  expect(selected()).toEqual([]);
+  write("tests/second.test.ts", 'export * from "../src/a/leaf.js"');
+  expect(selected()).toEqual([tests[1]]);
+  writeFileSync(cache, "truncated");
+  expect(selected()).toEqual([tests[1]]);
+}), 15000);
 
 test("worker shards are disjoint, deterministic and exhaustive", () => {
   const files = Array.from({ length: 153 }, (_, i) => String(i));
