@@ -68,3 +68,50 @@ export function outputDirs(dir) {
   };
   return (outputs[dir] ?? ["dist"]).map(name => dir + "/" + name);
 }
+
+// sdk-services ships independent tsup entries. Only these build rules opt
+// into the smaller surface. In particular the CLI imports the feed at run
+// time, so it must still see the complete producer key, even on a JS hit.
+const webConsumers = new Set([
+  "packages/sdk-core", "packages/node-sdk", "packages/replica", "packages/web-sdk", "apps/openkey-example",
+]);
+
+// The two computed loaders read built-in SQLite modules and SDK version
+// metadata. Any edit to either file requires a new review before reuse.
+const reviewedImports = new Map([
+  ["packages/replica/src/sqlite/driver.ts", "5556c99b7fa7eec343808c332691b48660256e36f012eabe73c8f3c000a5e882"],
+  ["apps/openkey-example/config-overrides.js", "f4e70fef4ee36afa0814a9e8188c8281c1ae8d7444511e85d7704bad37a858b7"],
+]);
+
+export function usesWebSurface(dir, sourceFiles) {
+  if (!webConsumers.has(dir)) return false;
+  // A new literal reference, alias or direct source path opts the consumer
+  // back into all entries. Keep this contract in sync with bundler plugins.
+  for (const file of Object.keys(sourceFiles)) {
+    if (!/\.[cm]?[jt]sx?$|\.json$/.test(file)) continue;
+    // Exclude test code and the separate Web size audit from this import
+    // check. They remain inputs of their own tasks.
+    if (file.endsWith(".test.ts") || file.startsWith("packages/web-sdk/scripts/") &&
+        !file.endsWith("/build-coordinationos-vendor.ts")) continue;
+    const text = readFileSync(file, "utf8");
+    if (/sdk-services[/\\](?:(?:dist|src)[/\\])?(?:feed\b|secrets[/\\]migrate\b|\$|["'\x60])/.test(text)) return false;
+    if (/import\.meta\.glob|\brequire\.context|sdk-services["']\s*\+/.test(text)) return false;
+    if (/\b(?:import|require)\s*\((?!\s*["')])/.test(text.replace(/^\s*\/\/.*$/gm, "")) &&
+        sourceFiles[file] !== reviewedImports.get(file)) return false;
+  }
+  return true;
+}
+
+export function webSurface(visible, output) {
+  const root = "packages/sdk-services/";
+  if (output.length !== 1 || output[0].outDir !== root + "dist" ||
+      output[0].entries.some(entry => entry.kind !== "file")) return;
+  // Keep shared declarations, split chunks, manifests, config and all
+  // other source (including the path read directly by Replica's plugin).
+  // The services build itself still runs against its entire source tree.
+  const inputs = Object.fromEntries(Object.entries(visible).filter(([path]) =>
+    !path.startsWith(root + "src/feed/") && path !== root + "src/secrets/migrate.ts"));
+  const entries = output[0].entries.filter(({ path }) =>
+    !/^(?:feed\/index|secrets\/migrate)\.[cm]?js(?:\.map)?$/.test(path));
+  return { inputs, entries };
+}

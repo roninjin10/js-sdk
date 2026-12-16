@@ -29,6 +29,7 @@
   "scripts": {
     "build": "bun scripts/smithers.mjs build",
     "check": "bun scripts/smithers.mjs check",
+    "ci:smithers": "bun scripts/smithers.mjs ci",
     "affected": "bun scripts/smithers/web-tests.mjs --affected",
     "test:web": "bun scripts/smithers/web-tests.mjs",
     "build:release": "bun scripts/smithers.mjs build",

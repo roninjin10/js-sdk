@@ -1,5 +1,6 @@
-import { availableParallelism } from "node:os";
-import { statSync, mkdirSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import { availableParallelism, tmpdir } from "node:os";
+import { mkdtempSync, rmSync, statSync, mkdirSync, renameSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { changes, explain, shard } from "./impact.mjs";
 import { schedule } from "./order.mjs";
@@ -77,19 +78,33 @@ async function capture(stream, file) {
 }
 
 const counts = { PASS: 0, SKIP: 0, FAIL: 0 };
+const cases = { pass: 0, skip: 0, fail: 0 };
 let next = 0;
+// Avoid three extra processes per file (bash, mktemp, rm) while preserving
+// run-private-tests.sh's contract. Never share a HOME, even within one worker.
+async function isolatedTest(file) {
+  const home = mkdtempSync(join(tmpdir(), "tinycloud-bun-tests."));
+  try {
+    const child = Bun.spawn([process.execPath, "test", "./" + file.slice(root.length + 1)], {
+      cwd: root, stdout: "pipe", stderr: "pipe",
+      env: {
+        ...process.env, HOME: home, TC_HOME: home, USERPROFILE: home,
+        BUN_JSC_useConcurrentJIT: "0",
+        OPENCREDENTIALS_FIXTURE_OPTIONAL: process.env.OPENCREDENTIALS_FIXTURE_OPTIONAL ?? "1",
+      },
+    });
+    return await Promise.all([child.exited, capture(child.stdout, file), capture(child.stderr, file)]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
 async function worker() {
   while (next < files.length) {
     const file = files[next++];
     const start = performance.now();
-    const child = Bun.spawn(["bash", "../../.github/scripts/run-private-tests.sh", "bun", "test", "./" + file.slice(root.length + 1)], {
-      cwd: root, stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, BUN_JSC_useConcurrentJIT: "0", OPENCREDENTIALS_FIXTURE_OPTIONAL: process.env.OPENCREDENTIALS_FIXTURE_OPTIONAL ?? "1" },
-    });
-    const [status, stdout, stderr] = await Promise.all([
-      child.exited, capture(child.stdout, file), capture(child.stderr, file),
-    ]);
+    const [status, stdout, stderr] = await isolatedTest(file);
     const log = stdout + stderr;
+    for (const [, count, kind] of log.matchAll(/^\s*(\d+) (pass|skip|fail)\s*$/gm)) cases[kind] += Number(count);
     const result = status ? "FAIL" : /\b0 pass\b/.test(log) && /\b[1-9]\d* skip\b/.test(log) ? "SKIP" : "PASS";
     counts[result]++;
     timings[file] = { duration: Math.round(performance.now() - start), failed: status !== 0 };
@@ -106,4 +121,5 @@ await Bun.write(tmp, JSON.stringify({ ...history, ...timings }));
 renameSync(tmp, historyFile);
 console.log("Wall " + elapsed() + "ms" + (firstFailure === undefined ? "" : ", first failure " + firstFailure + "ms"));
 console.log("Passed " + counts.PASS + ", skipped " + counts.SKIP + ", failed " + counts.FAIL);
+console.log("Web SDK cases " + JSON.stringify(cases));
 if (counts.FAIL) process.exitCode = 1;

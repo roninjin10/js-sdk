@@ -1,18 +1,23 @@
 import { readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { workspaces, plan, outputDirs } from "./smithers/graph.mjs";
+import { availableParallelism } from "node:os";
+import { ciPlan, verify } from "./smithers/ci.mjs";
+import { workspaces, plan, outputDirs, usesWebSurface, webSurface } from "./smithers/graph.mjs";
 import { testModule, canReachTests } from "./smithers/tsup.mjs";
 import { checkEdits } from "./smithers/impact.mjs";
 import { lintRoot, lintReplica } from "./smithers/lint.mjs";
 
 const root = process.cwd();
 const cacheDirectory = ".smithers-cache";
-const { values, positionals: [command, ...extra] } = parseArgs({
+const { values, positionals: [action, ...extra] } = parseArgs({
   args: process.argv.slice(2), allowPositionals: true,
-  options: { "with-vendor": { type: "boolean" }, filter: { type: "string", multiple: true }, jobs: { type: "string", default: "10" }, force: { type: "boolean" }, "dry-run": { type: "boolean" } },
+  options: { base: { type: "string", default: "HEAD" }, "with-vendor": { type: "boolean" }, filter: { type: "string", multiple: true }, jobs: { type: "string", default: "10" }, force: { type: "boolean" }, "dry-run": { type: "boolean" } },
 });
+const ci = action === "ci";
+const command = ci ? "check" : action;
+if (ci && values.filter) throw Error("ci requires the complete workspace");
 if (extra.length || !["build", "check", "lint", "dev", "test", "doc", "doc:documenter"].includes(command)) {
-  throw Error("Expected build, check, lint, dev, test, doc or doc:documenter");
+  throw Error("Expected ci, build, check, lint, dev, test, doc or doc:documenter");
 }
 const jobs = Number(values.jobs);
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 128) throw Error("Expected --jobs=1..128");
@@ -20,13 +25,14 @@ const packages = workspaces();
 const targets = plan(packages, command, values.filter);
 const web = targets.get("@tinycloud/web-sdk#build");
 const vendorTask = "build:coordinationos-vendor";
-if (values["with-vendor"]) {
+if (ci || values["with-vendor"]) {
   if (!web?.pkg.scripts[vendorTask] || !["check", "build"].includes(command)) {
     throw Error("--with-vendor requires a Web SDK build");
   }
   const label = web.pkg.name + "#" + vendorTask;
   targets.set(label, { ...web, label, task: vendorTask, dependencies: [web.label] });
 }
+const checks = ci ? ciPlan(targets, values.base) : new Map();
 if (values["dry-run"]) {
   console.log(JSON.stringify([...targets.values()].map(({ label, dependencies }) => ({ label, dependencies })), null, 2));
   process.exit(0);
@@ -87,6 +93,7 @@ const environment = env(/^(NODE_OPTIONS|NODE_ENV|CI|SOURCE_DATE_EPOCH)$/);
 const files = [
   "package.json", "bunfig.toml", "tsconfig.base.json",
   "scripts/smithers.mjs", "scripts/smithers/graph.mjs", "scripts/smithers/runtime.mjs", "scripts/smithers/tsup.mjs",
+  "scripts/smithers/webpack.cjs",
 ];
 // Bun mirrors local package versions in workspaces. The package manifest
 // already keys the owning target and its consumers. Keep all resolution,
@@ -110,7 +117,10 @@ const shared = {
   bun: Bun.version, node: versions[0], platform: process.platform, arch: process.arch, environment,
   files: Object.fromEntries(files.map(path => [path, digest(path)])),
 };
+// Keep the full dependency identity for non-Web consumers, even when a
+// producer in the middle of the graph used only a subset of the entries.
 const keys = new Map();
+const interfaces = new Map();
 const consumed = new Set([...targets.values()].flatMap(t => t.dependencies));
 const cache = await openCache({ workspaceRoot: root, cacheDirectory });
 let hits = 0, ran = 0, restored = 0;
@@ -133,6 +143,7 @@ async function restore(key, dirs) {
 }
 
 async function execute(label) {
+  if (checks.has(label)) return verify(label, checks.get(label));
   const { pkg, task, dependencies } = targets.get(label);
   if (!pkg.scripts[task] && !consumed.has(label)) return;
   // The vendor target inherits the Web SDK source, webpack config,
@@ -147,9 +158,13 @@ async function execute(label) {
   if (pkg.dir.startsWith("apps/")) {
     source.env = env(/^(REACT_APP_.*|BROWSERSLIST_ENV|PUBLIC_URL|BUILD_PATH|INLINE_RUNTIME_CHUNK|IMAGE_INLINE_SIZE_LIMIT|DISABLE_ESLINT_PLUGIN|ESLINT_NO_DEV_ERRORS|TSC_COMPILE_ON_ERROR)$/);
   }
-  const layers = dependencies.map(dep => keys.get(dep));
+  const full = dependencies.map(dep => keys.get(dep));
+  const layers = dependencies.some(dep => interfaces.has(dep)) && usesWebSurface(pkg.dir, source)
+    ? dependencies.map(dep => interfaces.get(dep) ?? keys.get(dep)) : full;
+  const direct = layers === full;
   const key = keyOf({ body: { label, shared }, inputs: source, layers, capabilities: [] });
-  keys.set(label, key);
+  keys.set(label, direct ? key : keyOf({ body: { label, shared }, inputs: source, layers: full, capabilities: [] }));
+  if (!direct) interfaces.set(label, key);
   if (!pkg.scripts[task]) return;
   const dirs = task === vendorTask ? [pkg.dir + "/dist/vendor"] : task === "build" ? outputDirs(pkg.dir) : [];
   const cacheable = ["build", "lint", vendorTask].includes(task) && !process.env.BUILD_PATH && !process.env.ANALYZE;
@@ -164,7 +179,14 @@ async function execute(label) {
   if (output && consumed.has(label) && task === "build" && pkg.scripts.build.startsWith("tsup")) {
     const visible = Object.fromEntries(Object.entries(source).filter(([path]) =>
       !/^(test-fixtures|test|tests|docs)\//.test(path.slice(pkg.dir.length + 1))));
-    keys.set(label, keyOf({ body: { label, output }, inputs: visible, layers, capabilities: [] }));
+    keys.set(label, keyOf({ body: { label, output }, inputs: visible, layers: full, capabilities: [] }));
+    if (!direct) interfaces.set(label, keyOf({ body: { label, output }, inputs: visible, layers, capabilities: [] }));
+    if (pkg.dir === "packages/sdk-services") {
+      const subset = webSurface(visible, output);
+      if (subset) interfaces.set(label, keyOf({
+        body: { label, entries: subset.entries }, inputs: subset.inputs, layers, capabilities: [],
+      }));
+    }
   }
   if (label === "@tinycloud/replica#build" && ["check", "lint"].includes(command)) lintReplica();
 }
@@ -177,10 +199,21 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
     "packages/sdk-rs/packages/node", "packages/sdk-rs/packages/web"].includes(pkg.dir)) {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }
-  const args = ["bun", "run", task];
-  if (task === "test") args.unshift("bash", root + "/.github/scripts/run-private-tests.sh");
-  const child = Bun.spawn(args, { cwd: pkg.dir, stdout: "inherit", stderr: "inherit", stdin: "inherit" });
-  if (await child.exited !== 0) throw Error(label + " failed");
+  const options = { cwd: pkg.dir, stdout: "inherit", stderr: "inherit", stdin: "inherit" };
+  if (pkg.dir === "packages/web-sdk" && task === "build" && !pkg.scripts.prebuild && !pkg.scripts.postbuild &&
+      pkg.scripts.build === "rimraf dist && cross-env NODE_ENV=production webpack --mode production --config webpack.config.cjs") {
+    rmSync(pkg.dir + "/dist", { recursive: true, force: true });
+    const groups = jobs >= 3 && availableParallelism() >= 8 ? ["esm", "cjs", "other"] : ["all"];
+    const statuses = await Promise.all(groups.map(group =>
+      Bun.spawn(["bun", "run", "webpack", "--mode", "production", "--config", root + "/scripts/smithers/webpack.cjs",
+        "--env", "group=" + group], { ...options, env: { ...process.env, NODE_ENV: "production" } }).exited));
+    if (statuses.some(status => status !== 0)) throw Error(label + " failed");
+  } else {
+    const args = ["bun", "run", task];
+    if (task === "test") args.unshift("bash", root + "/.github/scripts/run-private-tests.sh");
+    const child = Bun.spawn(args, options);
+    if (await child.exited !== 0) throw Error(label + " failed");
+  }
   if (!cacheable) return;
   for (const dir of dirs) if (!existsSync(dir)) throw Error(label + " did not produce " + dir);
   const output = await Promise.all(dirs.map(dir => captureOutDir(root, cacheDirectory, dir)));
@@ -189,7 +222,11 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
 }
 
 try {
-  await schedule([...targets.values()], command === "dev" ? Math.max(1, targets.size) : jobs, execute);
+  await schedule([...targets.values()], command === "dev" ? Math.max(1, targets.size) : jobs, async label => {
+    const start = performance.now();
+    await execute(label);
+    if (ci) console.log("[profile] " + label + " " + Math.round(performance.now() - start) + "ms");
+  });
   console.log("[smithers] " + ran + " ran, " + hits + " cached (" + restored + " restored)");
 } finally {
   await cache.close();

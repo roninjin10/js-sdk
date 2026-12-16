@@ -1,0 +1,175 @@
+import { expect, test } from "bun:test";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { ciPlan, verify } from "./ci.mjs";
+import { plan, usesWebSurface, webSurface, workspaces } from "./graph.mjs";
+
+test("the ci CLI includes every workspace check and rejects partial filters", () => {
+  function planFor(...args) {
+    return Bun.spawnSync([process.execPath, "scripts/smithers.mjs", ...args, "--dry-run"]);
+  }
+  const ordinary = JSON.parse(planFor("check").stdout.toString());
+  const ci = JSON.parse(planFor("ci").stdout.toString());
+  expect(ci.filter(task => !task.label.startsWith("ci#") && !task.label.endsWith(":coordinationos-vendor"))).toEqual(ordinary);
+  expect(planFor("ci", "--filter=@tinycloud/cli").exitCode).not.toBe(0);
+});
+
+test("a real tsup feed edit reaches the CLI through Core but leaves the Web bundle reusable", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "smithers-feed-"));
+  const write = (path, data) => writeFileSync(join(cwd, path), data);
+  try {
+    symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
+    cpSync("scripts/smithers", join(cwd, "scripts/smithers"), { recursive: true });
+    cpSync("scripts/smithers.mjs", join(cwd, "scripts/smithers.mjs"));
+    write("package.json", JSON.stringify({ private: true, workspaces: ["packages/*"] }));
+    for (const path of ["bun.lock", "bunfig.toml", "tsconfig.base.json"]) write(path, path.endsWith(".toml") ? "" : "{}");
+    for (const [name, dependency] of [["sdk-services"], ["sdk-core", "sdk-services"], ["cli", "sdk-core"], ["web-sdk", "sdk-core"]]) {
+      mkdirSync(join(cwd, "packages", name, "src"), { recursive: true });
+      write("packages/" + name + "/package.json", JSON.stringify({
+        name, dependencies: dependency ? { [dependency]: "workspace:*" } : {},
+        scripts: { build: dependency ? "mkdir -p dist && echo ok > dist/out" : "tsup" },
+      }));
+    }
+    const root = "packages/sdk-services/";
+    mkdirSync(join(cwd, root, "src/feed"));
+    write(root + "tsup.config.ts", 'export default {entry:{index:"src/index.ts","feed/index":"src/feed/index.ts"},format:["esm"]}');
+    write(root + "src/index.ts", "export const n = 1");
+    const run = n => {
+      write(root + "src/feed/index.ts", "export const n = " + n);
+      const result = Bun.spawnSync([process.execPath, "scripts/smithers.mjs", "build"], { cwd });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return [...result.stdout.toString().matchAll(/^\[smithers\] run (.+)#build$/gm)].map(m => m[1]).sort();
+    };
+    const all = ["cli", "sdk-core", "sdk-services", "web-sdk"];
+    expect(run(1)).toEqual(all);
+    expect(run(2)).toEqual(["cli", "sdk-services"]);
+    write(root + "src/index.ts", "export const n = 2");
+    expect(run(3)).toEqual(all);
+    write("packages/sdk-core/src/read.ts", 'import "@tinycloud/sdk-services/feed";');
+    expect(run(4)).toEqual(all);
+    expect(run(5)).toEqual(all);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("the combined gate has the same checks and no test filtering", async () => {
+  const graph = plan(workspaces(), "check");
+  const vendor = "@tinycloud/web-sdk#build:coordinationos-vendor";
+  graph.set(vendor, { label: vendor, dependencies: ["@tinycloud/web-sdk#build"] });
+  const checks = ciPlan(graph, "HEAD^");
+  expect([...checks.keys()].sort()).toEqual(["ci#cli", "ci#exports", "ci#node-floor", "ci#reference", "ci#web"]);
+  expect(graph.get("ci#web").dependencies).toEqual([vendor, "ci#exports"]);
+  expect(graph.get("ci#cli").dependencies).toEqual(["@tinycloud/cli#build"]);
+  expect(checks.get("ci#web")[0]).toContain("--base=HEAD^");
+  expect(checks.get("ci#web")[0]).not.toContain("--affected");
+  expect(() => ciPlan(new Map(), "HEAD")).toThrow("Missing prerequisite");
+  await expect(verify("probe", [[process.execPath, "-e", "process.exit(2)"]])).rejects.toThrow("probe failed");
+});
+
+test("only declared consumers can omit independent entries, preserving shared files and declarations", () => {
+  const dir = mkdtempSync(join(tmpdir(), "smithers-entry-"));
+  try {
+    const src = join(dir, "consumer.ts");
+    const inputs = { [src]: "hash" };
+    writeFileSync(src, 'import "@tinycloud/sdk-services/kv";');
+    expect(usesWebSurface("packages/web-sdk", inputs)).toBe(true);
+    expect(usesWebSurface("packages/cli", inputs)).toBe(false);
+    for (const specifier of ["@tinycloud/sdk-services/feed", "../sdk-services/src/feed/store", "@tinycloud/sdk-services/secrets/migrate"]) {
+      writeFileSync(src, 'import("' + specifier + '")');
+      expect(usesWebSurface("packages/web-sdk", inputs)).toBe(false);
+    }
+    for (const code of ['import(name)', 'require("@tinycloud/sdk-services/" + name)', 'import.meta.glob("*")']) {
+      writeFileSync(src, code);
+      expect(usesWebSurface("packages/web-sdk", inputs)).toBe(false);
+    }
+    const entries = ["index.js", "feed/index.cjs", "secrets/migrate.d.ts", "types-shared.d.ts"].map(path => ({ path, kind: "file" }));
+    const manifest = { outDir: "packages/sdk-services/dist", entries };
+    const keep = { "packages/sdk-services/src/kv/replication/index.ts": "hash" };
+    const result = webSurface({ ...keep, "packages/sdk-services/src/feed/store.ts": "edit" }, [manifest]);
+    expect(result).toEqual({ inputs: keep, entries: [entries[0], entries[2], entries[3]] });
+    expect(manifest.entries).toHaveLength(4);
+    expect(webSurface({}, [{ ...manifest, entries: [{ kind: "link" }] }])).toBeUndefined();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("parallel test files get distinct temporary homes and leave none behind", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "smithers-homes-"));
+  try {
+    const web = join(cwd, "packages/web-sdk");
+    mkdirSync(join(web, "tests"), { recursive: true });
+    for (const name of ["first", "second"]) {
+      writeFileSync(join(web, "tests", name + ".test.ts"), `
+        import { test, expect } from "bun:test";
+        import { writeFileSync } from "node:fs";
+        test("home", () => {
+          const { HOME, USERPROFILE, TC_HOME } = process.env;
+          expect(USERPROFILE).toBe(HOME);
+          expect(TC_HOME).toBe(HOME);
+          writeFileSync("${name}.txt", HOME);
+        });
+      `);
+    }
+    const result = Bun.spawnSync([process.execPath, resolve("scripts/smithers/web-tests.mjs"),
+      "--prebuilt", "--jobs=2", "--order=baseline"], { cwd });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const homes = ["first", "second"].map(name => readFileSync(join(web, name + ".txt"), "utf8"));
+    expect(new Set(homes).size).toBe(2);
+    for (const home of homes) expect(existsSync(home)).toBe(false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("split Webpack builds keep all files, emit declarations once and report type errors", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "smithers-webpack-"));
+  const write = (file, text) => writeFileSync(join(cwd, file), text);
+  try {
+    symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
+    write("package.json", JSON.stringify({ private: true }));
+    write("tsconfig.json", JSON.stringify({
+      include: ["src/*.ts"], compilerOptions: {
+        target: "ES2020", module: "ESNext", declaration: true, declarationMap: true,
+        types: [], skipLibCheck: true, outDir: "dist",
+      },
+    }));
+    mkdirSync(join(cwd, "src"));
+    write("src/index.ts", "export const n: number = 1");
+    write("src/other.ts", "export const value: number = 2");
+    write("webpack.config.cjs", `
+      const path = require("node:path");
+      module.exports = ["index.cjs", "index.mjs", "other.cjs", "other.mjs"].map(filename => ({
+        plugins: [], entry: "./src/" + filename.split(".")[0] + ".ts",
+        output: { path: path.resolve("dist"), filename },
+        module: { rules: [{ test: /\\.ts$/, use: "ts-loader" }] },
+      }));
+    `);
+    const build = group => Bun.spawnSync(["node", require.resolve("webpack/bin/webpack.js"),
+      "--mode", "production", "--config", resolve("scripts/smithers/webpack.cjs"), "--env", "group=" + group],
+      { cwd, env: { ...process.env, NODE_ENV: "production" } });
+    const run = group => {
+      const result = build(group);
+      expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
+    };
+    run("other");
+    expect(existsSync(join(cwd, "dist/index.d.ts"))).toBe(false);
+    run("cjs");
+    run("esm");
+    const snapshot = () => Object.fromEntries([...new Bun.Glob("dist/*").scanSync(cwd)].map(file =>
+      [file, readFileSync(join(cwd, file), "utf8")]));
+    const split = snapshot();
+    expect(Object.keys(split)).toHaveLength(8);
+    rmSync(join(cwd, "dist"), { recursive: true });
+    run("all");
+    expect(snapshot()).toEqual(split);
+    write("src/other.ts", 'export const value: number = "type error"');
+    const error = build("all");
+    expect(error.exitCode).not.toBe(0);
+    expect(error.stdout.toString() + error.stderr.toString()).toContain("TS2322");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 60000);
