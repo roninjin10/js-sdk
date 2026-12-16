@@ -1,0 +1,26 @@
+{
+  "index.d.ts": [
+    {
+      "bytes": 82076,
+      "digest": "b012fefc8699dc664a510c22f213de598bf1b8e1ee344c8f8b47442396a4068c",
+      "sortedLines": "c3e2e54501e0c5f76a82631e451f946e4645a84853f68cdb89528775b8dd47ec"
+    },
+    {
+      "bytes": 82076,
+      "digest": "83b8f71d8c9cffa3a64f34e01feb651bd22a908a4be6c7dd14dfb03264f935f6",
+      "sortedLines": "c3e2e54501e0c5f76a82631e451f946e4645a84853f68cdb89528775b8dd47ec"
+    }
+  ],
+  "index.d.cts": [
+    {
+      "bytes": 82101,
+      "digest": "866905985f8ed030295febdc3cd39303c778f7eeb94f6ce9b27edac46f73c4fb",
+      "sortedLines": "819c61f192aa732737aebe81680db3be66db2d5c78915f9e2894851ed5f8c7b0"
+    },
+    {
+      "bytes": 82101,
+      "digest": "8c1f14b3c50599f36f357826f9e6775e8647f44363ddb569f39f3005a6654f6a",
+      "sortedLines": "819c61f192aa732737aebe81680db3be66db2d5c78915f9e2894851ed5f8c7b0"
+    }
+  ]
+}

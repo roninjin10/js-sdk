@@ -16,7 +16,8 @@ series = {
     "before": [r for r in records if r["arm"] == "smithers"],
     "scheduler": read("scheduler"),
     "github": read("github"),
-
+    "mac": read("mac"),
+    "m5": read("m5"),
 }
 for name, rows in series.items():
     assert len(rows) == len(sample)
@@ -25,7 +26,7 @@ for name, rows in series.items():
         assert row["index"] == i and all(row[k] == v for k, v in target.items())
         assert not row.get("error"), (name, row)
         assert all(row[k] == series["before"][i][k] for k in ("files", "inventory", "skips"))
-        if name in {"scheduler", "github"}:
+        if name in {"scheduler", "github", "mac", "m5"}:
             assert row["counts"]["fail"] == 0
             assert sorted(x.split()[0] for x in row["phases"] if x.startswith("ci#")) == [
                 "ci#cli", "ci#exports", "ci#node-floor", "ci#reference", "ci#web"]
@@ -36,7 +37,7 @@ def stats(rows):
                 under30=sum(x < 30 for x in t), files=sum(r["files"] for r in rows))
 
 summary = {name: stats(rows) for name, rows in series.items()}
-for name in ["scheduler", "github"]:
+for name in ["scheduler", "github", "mac", "m5"]:
     rows = series[name]
     for ran in [True, False]:
         group = [r for r in rows if ("@tinycloud/web-sdk#build" in r["ran"]) == ran]
@@ -46,17 +47,24 @@ for name in ["scheduler", "github"]:
                                     for s in r["phases"] if s.startswith("ci#web "))
 summary["github"]["faster_than_before"] = sum(r["wall"] < old["wall"]
     for r, old in zip(series["github"], series["before"]))
-summary["case_counts_differ"] = [a["pr"] for a,b in zip(series["scheduler"],series["github"])
-                                  if a["counts"] != b["counts"]]
+summary["case_counts_differ"] = [a["pr"] for a,b,c,d in zip(series["scheduler"],series["github"],series["mac"],series["m5"])
+                                  if a["counts"] != b["counts"] or a["counts"] != c["counts"] or a["counts"] != d["counts"]]
+for name in ["control", "pilot"]:
+    rows = read(name)
+    rerun = [series["mac"][r["index"]] for r in rows]
+    for r, final in zip(rows, rerun):
+        assert not r.get("error") and all(r[k] == final[k] for k in ["pr","parent","head","inventory","counts"])
+    summary[name] = stats(rows)
+    summary[name + "Final"] = stats(rerun)
 Path("summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 with open("timings.csv", "w", newline="") as f:
     w = csv.writer(f, lineterminator="\n")
     w.writerow(["pr","parent","head","files"] + [name + "_ms" for name in series] +
-               ["github_web_rebuilt","inventory_sha256"])
+               ["github_web_rebuilt","mac_web_rebuilt","m5_web_rebuilt","inventory_sha256"])
     for i,r in enumerate(series["github"]):
         w.writerow([r[k] for k in ("pr","parent","head","files")] +
                    [rows[i]["wall"] for rows in series.values()] +
-                   ["@tinycloud/web-sdk#build" in series[name][i]["ran"] for name in ["github"]] + [r["inventory"]])
+                   ["@tinycloud/web-sdk#build" in series[name][i]["ran"] for name in ["github","mac","m5"]] + [r["inventory"]])
 
 svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="960" height="492" viewBox="0 0 960 492" role="img">',
        '<title>Time to complete the full SDK checks across 100 historical PRs</title>',
@@ -99,3 +107,10 @@ for k, size in [("build", 340), ("vendor", 343)]:
 for entry in read("entries"):
     old, new = entry["before"], entry["after"]
     assert sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k)) == entry["diff"]
+before, after = read("m3-1350")
+assert sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p)) == [
+    "feed/index.cjs", "feed/index.cjs.map", "feed/index.js", "feed/index.js.map", "index.d.cts", "index.d.ts"]
+for path, (a,b) in read("declarations").items():
+    assert before[path]["digest"] == a["digest"] and after[path]["digest"] == b["digest"]
+    assert a["bytes"] == b["bytes"] and a["sortedLines"] == b["sortedLines"]
+assert read("m3-1350") == read("m5-1350")
