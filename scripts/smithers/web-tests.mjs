@@ -128,13 +128,17 @@ async function parallel() {
     const child = Bun.spawn([process.execPath, "test", "--parallel=" + jobs, "--isolate",
       "--preload", join(import.meta.dir, "private-home.mjs"), "--reporter=junit",
       "--reporter-outfile=" + report, ...paths], {
-      cwd: root, stdout: "inherit", stderr: "inherit",
+      cwd: root, stdout: "inherit", stderr: "pipe",
       env: {
         ...process.env, HOME: dir, TC_HOME: dir, USERPROFILE: dir, SMITHERS_TEST_ROOT: dir,
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpiler, BUN_JSC_useConcurrentJIT: "0",
         OPENCREDENTIALS_FIXTURE_OPTIONAL: process.env.OPENCREDENTIALS_FIXTURE_OPTIONAL ?? "1",
       },
     });
+    for await (const chunk of child.stderr.pipeThrough(new TextDecoderStream())) {
+      if (chunk.includes("(fail)")) firstFailure ??= elapsed();
+      process.stderr.write(chunk);
+    }
     const exit = await child.exited;
     const pending = new Set(files);
     const xml = await Bun.file(report).text();
@@ -152,7 +156,10 @@ async function parallel() {
       console.log(result + " " + file);
     }
     if (pending.size) throw Error("Missing test reports for " + [...pending].join(", "));
-    if (exit !== 0) process.exitCode = 1;
+    if (exit !== 0) {
+      firstFailure ??= elapsed();
+      process.exitCode = 1;
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

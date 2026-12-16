@@ -43,7 +43,7 @@ def run(key,cmd):
         print('\n'.join(l[:300] for l in text.splitlines()[-25:]),flush=True)
         raise RuntimeError(key+' failed')
     return text
-check="bun scripts/smithers.mjs check"
+check="bun scripts/smithers.mjs check --with-vendor"
 vendor="bun scripts/smithers.mjs build --filter=@tinycloud/web-sdk... --with-vendor"
 install="bun install --frozen-lockfile"
 failed=[]

@@ -54,15 +54,15 @@ function stageVendor(local, stage) {
 module.exports = ({ group, stage = process.env.SMITHERS_VENDOR_STAGE } = {}) => {
   const local = createRequire(resolve("package.json"));
   const optimize = process.env.SMITHERS_CI_MINIFY === "1" ? require("./native.cjs").web : x => x;
-  if (group === "vendor") return optimize(stageVendor(local, stage));
-  const configs = local("./webpack.config.cjs").map(optimize);
+  if (group === "vendor") return optimize(stageVendor(local, stage), "vendor");
+  const configs = local("./webpack.config.cjs");
   tsLoader = local.resolve("ts-loader");
   shared = undefined;
   if (configs.filter(cfg => cfg.output.filename === "index.cjs").length !== 1 ||
       configs.some(cfg => cfg.module.rules[0].use !== "ts-loader" || cfg.output.path !== resolve("dist"))) {
     throw Error("Review the Web SDK declaration owner and shared TypeScript rules before splitting this build");
   }
-  const result = configs.map(cfg => cfg.output.filename === "index.cjs" ? cfg
+  const result = process.env.SMITHERS_CI_MINIFY === "1" ? configs.map(optimize) : configs.map(cfg => cfg.output.filename === "index.cjs" ? cfg
     : { ...cfg, plugins: [...cfg.plugins, plugin] });
   if (group === "all") return result;
   return result.filter(({ output: { filename } }) => group === (

@@ -12,8 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-        batch: [7, 15]
+        os: [ubuntu-24.04-arm]
+        batch: [0, 2, 7, 8, 15, 18]
     steps:
       - uses: actions/checkout@v4
         with:

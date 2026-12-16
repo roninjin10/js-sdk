@@ -106,7 +106,7 @@ test("parallel test files get distinct temporary homes and leave none behind", (
   try {
     const web = join(cwd, "packages/web-sdk");
     mkdirSync(join(web, "tests"), { recursive: true });
-    for (const name of ["first", "second"]) {
+    for (const name of ["first", "second", "third", "fourth"]) {
       writeFileSync(join(web, "tests", name + ".test.ts"), `
         import { test, expect } from "bun:test";
         import { writeFileSync } from "node:fs";
@@ -121,14 +121,14 @@ test("parallel test files get distinct temporary homes and leave none behind", (
     const result = Bun.spawnSync([process.execPath, resolve("scripts/smithers/web-tests.mjs"),
       "--prebuilt", "--jobs=2", "--order=baseline"], { cwd });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    const paths = ["first", "second"].map(name => JSON.parse(readFileSync(join(web, name + ".txt"), "utf8")));
+    const paths = ["first", "second", "third", "fourth"].map(name => JSON.parse(readFileSync(join(web, name + ".txt"), "utf8")));
     const homes = paths.map(([home]) => home);
     const cache = paths[0][1];
     expect(cache).toContain("tinycloud-bun-compile.");
     expect(paths[1][1]).toBe(cache);
     expect(homes).not.toContain(cache);
     expect(existsSync(cache)).toBe(false);
-    expect(new Set(homes).size).toBe(2);
+    expect(new Set(homes).size).toBe(4);
     for (const home of homes) expect(existsSync(home)).toBe(false);
   } finally {
     rmSync(cwd, { recursive: true, force: true });

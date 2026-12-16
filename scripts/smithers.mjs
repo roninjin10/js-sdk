@@ -1,3 +1,4 @@
+import { declarationView, externalBuild } from "./smithers/types.mjs";
 import { readFileSync, readdirSync, existsSync, rmSync, mkdtempSync, cpSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -102,7 +103,7 @@ const environment = env(/^(NODE_OPTIONS|NODE_ENV|CI|SOURCE_DATE_EPOCH)$/);
 const files = [
   "package.json", "bunfig.toml", "tsconfig.base.json",
   "scripts/smithers.mjs", "scripts/smithers/graph.mjs", "scripts/smithers/runtime.mjs", "scripts/smithers/tsup.mjs",
-  "scripts/smithers/webpack.cjs", "scripts/smithers/native.cjs",
+  "scripts/smithers/webpack.cjs", "scripts/smithers/native.cjs", "scripts/smithers/types.mjs", "scripts/smithers/emit.cjs", "scripts/smithers/precompiled.cjs",
 ];
 // Bun mirrors local package versions in workspaces. The package manifest
 // already keys the owning target and its consumers. Keep all resolution,
@@ -130,6 +131,7 @@ const shared = {
 // producer in the middle of the graph used only a subset of the entries.
 const keys = new Map();
 const interfaces = new Map();
+const declarations = new Map();
 const consumed = new Set([...targets.values()].flatMap(t => t.dependencies));
 const cache = await openCache({ workspaceRoot: root, cacheDirectory });
 let hits = 0, ran = 0, restored = 0;
@@ -175,9 +177,12 @@ async function execute(label) {
   const layers = dependencies.some(dep => interfaces.has(dep)) && usesWebSurface(pkg.dir, source)
     ? dependencies.map(dep => interfaces.get(dep) ?? keys.get(dep)) : full;
   const direct = layers === full;
-  const key = keyOf({ body: { label, shared }, inputs: source, layers, capabilities: [] });
-  keys.set(label, direct ? key : keyOf({ body: { label, shared }, inputs: source, layers: full, capabilities: [] }));
-  if (!direct) interfaces.set(label, key);
+  const typeLayers = dependencies.map(dep => declarations.get(dep) ?? keys.get(dep));
+  const useTypes = task === "build" && externalBuild(pkg, source);
+  const identity = keyOf({ body: { label, shared }, inputs: source, layers, capabilities: [] });
+  const key = useTypes ? keyOf({ body: { label, shared, external: true }, inputs: source, layers: typeLayers, capabilities: [] }) : identity;
+  keys.set(label, direct ? identity : keyOf({ body: { label, shared }, inputs: source, layers: full, capabilities: [] }));
+  if (!direct) interfaces.set(label, identity);
   if (!pkg.scripts[task]) return;
   // A vendor hit must restore the final declarations as well as the bundle.
   const dirs = task === vendorTask || task === "build" ? outputDirs(pkg.dir) : [];
@@ -185,6 +190,11 @@ async function execute(label) {
   let output = cacheable && !values.force && await restore(key, dirs);
   if (output) hits++;
   else output = await runScript(label, pkg, task, dirs, cacheable, key);
+
+  if (output && task === "build") {
+    const surface = declarationView(pkg, output, source);
+    if (surface) declarations.set(label, keyOf({ body: { label, surface }, inputs: {}, layers: typeLayers, capabilities: [] }));
+  }
 
   // Consumers can import sibling src files directly, or bundle transitive
   // dependencies. Keep both in the key alongside the exact output manifests.
@@ -217,7 +227,14 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
   if (pkg.dir === "packages/web-sdk" && task === "build" && !pkg.scripts.prebuild && !pkg.scripts.postbuild &&
       pkg.scripts.build === "rimraf dist && cross-env NODE_ENV=production webpack --mode production --config webpack.config.cjs") {
     rmSync(pkg.dir + "/dist", { recursive: true, force: true });
-    const groups = jobs >= 3 && availableParallelism() >= 8 ? ["esm", "cjs", "other"] : ["all"];
+    if (process.env.SMITHERS_CI_MINIFY === "1") {
+      options.env = { ...process.env, NODE_ENV: "production",
+        SMITHERS_EMIT: join(root, cacheDirectory, "web-emit"),
+        SMITHERS_WEB_VERSION: hash(JSON.stringify(shared)) };
+      rmSync(options.env.SMITHERS_EMIT, { recursive: true, force: true });
+      if (await Bun.spawn(["node", root + "/scripts/smithers/emit.cjs"], options).exited !== 0) throw Error(label + " failed");
+    }
+    const groups = jobs >= 3 && (availableParallelism() >= 8 || process.env.SMITHERS_CI_MINIFY === "1") ? ["esm", "cjs", "other"] : ["all"];
     if (targets.has(vendorLabel) && jobs > groups.length && availableParallelism() >= 4 &&
         !pkg.scripts["pre" + vendorTask] && !pkg.scripts["post" + vendorTask] &&
         pkg.scripts[vendorTask] === "rimraf dist/vendor && cross-env NODE_ENV=production webpack --mode production --config webpack.coordinationos-vendor.config.cjs && bun scripts/build-coordinationos-vendor.ts") {
@@ -232,7 +249,7 @@ async function runScript(label, pkg, task, dirs, cacheable, key) {
     const statuses = await Promise.all(groups.map(group =>
       Bun.spawn(["bun", "run", "webpack", "--mode", "production", "--config", root + "/scripts/smithers/webpack.cjs",
         "--env", "group=" + group], { ...options, env: {
-          ...process.env, NODE_ENV: "production", ...(group === "vendor" ? { SMITHERS_VENDOR_STAGE: stagedVendor } : {}),
+          ...(options.env ?? process.env), NODE_ENV: "production", ...(group === "vendor" ? { SMITHERS_VENDOR_STAGE: stagedVendor } : {}),
         } }).exited));
     if (statuses.some(status => status !== 0)) throw Error(label + " failed");
   } else if (task === vendorTask && stagedVendor) {

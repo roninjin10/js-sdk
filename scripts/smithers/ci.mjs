@@ -29,8 +29,10 @@ export function ciPlan(graph, base) {
 }
 
 export async function verify(label, commands) {
-  for (const argv of commands) {
+  const codes = await Promise.all(commands.map(async argv => {
     const child = Bun.spawn(argv, { stdout: "inherit", stderr: "inherit", stdin: "ignore" });
-    if (await child.exited !== 0) throw Error(label + " failed: " + argv.join(" "));
-  }
+    return child.exited;
+  }));
+  const failed = codes.findIndex(code => code !== 0);
+  if (failed !== -1) throw Error(label + " failed: " + commands[failed].join(" "));
 }
