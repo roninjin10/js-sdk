@@ -40,8 +40,7 @@
 // ArrayBuffer methods are matched by name, whatever the receiver's type,
 // except on an imported binding (zod's `z.union`).
 
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -368,19 +367,7 @@ const isDirectory = (path) => {
 };
 
 /** Checks every Node-20 workspace package under `root`; returns { packages, files, problems }. */
-export function checkWorkspace(root, cacheDir) {
-  // checkSource is a pure function of text, relative path and resolved floor.
-  // Cache only clean checks. Rediscover every workspace and source each run.
-  const sha = text => createHash("sha256").update(text).digest("hex");
-  const version = ts.version + sha(readFileSync(fileURLToPath(import.meta.url)));
-  const clean = new Set();
-  let previous;
-  if (cacheDir) {
-    try {
-      const record = JSON.parse(readFileSync(join(cacheDir, "floor.json"), "utf8"));
-      if (record.version === version && sha(record.keys) === record.hash) previous = new Set(JSON.parse(record.keys));
-    } catch { /* Cold or unreadable cache. */ }
-  }
+export function checkWorkspace(root) {
   const workspace = workspacePackages(root);
   const problems = [];
   const floors = packageFloors(workspace, root, problems);
@@ -395,30 +382,15 @@ export function checkWorkspace(root, cacheDir) {
       const path = relative(root, file);
       if (BROWSER_ONLY.some((prefix) => path.startsWith(prefix))) continue;
       files += 1;
-      const text = readFileSync(file, "utf8");
-      const key = cacheDir && sha(JSON.stringify([path, entry.floor, text]));
-      if (previous?.has(key)) {
-        clean.add(key);
-        continue;
-      }
-      const found = checkSource(text, path, entry.floor);
-      if (!found.length && cacheDir) clean.add(key);
-      problems.push(...found.map((p) => `${p} (${pkg.name} runs on ${label})`));
+      problems.push(...checkSource(readFileSync(file, "utf8"), path, entry.floor).map((p) => `${p} (${pkg.name} runs on ${label})`));
     }
-  }
-  if (cacheDir) {
-    mkdirSync(cacheDir, { recursive: true });
-    const keys = JSON.stringify([...clean]);
-    const tmp = join(cacheDir, "floor." + process.pid);
-    writeFileSync(tmp, JSON.stringify({ version, keys, hash: sha(keys) }));
-    renameSync(tmp, join(cacheDir, "floor.json"));
   }
   return { packages, files, problems };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(process.argv[2] ?? fileURLToPath(new URL("../..", import.meta.url)));
-  const { packages, files, problems } = checkWorkspace(root, process.env.SMITHERS_FLOOR_CACHE);
+  const { packages, files, problems } = checkWorkspace(root);
   for (const problem of problems) console.error(problem);
   console.log(`Checked ${files} source files in ${packages.length} packages: ${packages.join(", ")}`);
   if (problems.length > 0) {

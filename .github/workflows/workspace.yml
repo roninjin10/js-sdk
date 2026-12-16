@@ -7,10 +7,8 @@
 #
 # The lesson from that drift is the reason this file has NO `paths:` key and
 # never should: enumerating a dependency set is exactly what broke. This job
-# runs on every pull request, unconditionally, and covers the workspace by
-# DEFINITION rather than by list — `bun run check` walks the
-# workspace graph declared in package.json, so a newly added package is picked
-# up automatically with no workflow edit.
+# runs on every pull request. Smithers discovers packages from package.json,
+# so a new workspace gets checked without a workflow edit.
 #
 # Do not add a `paths:` filter here. If this gate is too slow, make the tasks
 # faster or cache them; do not narrow what it looks at.
@@ -36,8 +34,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
 
       - uses: actions/setup-node@v4
         with:
@@ -46,9 +42,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.1
-      - name: Check syntax of changed files before installing dependencies
-        run: bun scripts/smithers/impact.mjs HEAD^
-
       - name: Cache Bun packages
         uses: actions/cache@v4
         with:
@@ -80,24 +73,10 @@ jobs:
       - name: Check APIs against each package's Node floor
         run: node --test .github/scripts/check-node-floor.test.mjs && bun run check:node-floor
 
-      - name: Test the workspace graph and review rules
-        run: bash .github/scripts/run-private-tests.sh bun test scripts/smithers/
-
-      # Only default-branch jobs publish caches. Smithers validates each
-      # target against its own input key before restoring any output.
-      - name: Restore Smithers build outputs
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .smithers-cache
-          key: smithers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
-          restore-keys: |
-            smithers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
-            smithers-v1-${{ runner.os }}-${{ runner.arch }}-
-
+      # Check walks all workspaces, including newly added packages.
       - name: Build and lint every workspace package
         env:
           BUILD_SETUP_ENABLED: "true"
-          # The web-sdk webpack build exceeds Node's default heap (TC-2952).
           NODE_OPTIONS: --max-old-space-size=6144
         run: bun run check
 
@@ -108,13 +87,6 @@ jobs:
 
       - name: Verify manage-key reference clients
         run: bun run --cwd apps/manage-key-reference-clients typecheck && bun run --cwd apps/manage-key-reference-clients test
-
-      - name: Save Smithers build outputs
-        if: github.ref == 'refs/heads/master'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .smithers-cache
-          key: smithers-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
 
       - name: Save Rust/Cargo cache
         if: github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/')

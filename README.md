@@ -148,15 +148,15 @@ Check out our [examples directory](./examples/) for complete working examples of
 
 ### Prerequisites
 
-- [Bun](https://bun.sh) 1.4.1 and Node.js 20.19.4 (the workspace CI versions)
-- Rust, the wasm32-unknown-unknown target and wasm-pack for sdk-rs
+- [Bun](https://bun.sh) (recommended) or Node.js v16+
+- Rust for sdk-rs package
 
 ### Building the SDK
 
 ```bash
 # Clone the repository
-git clone https://github.com/roninjin10/js-sdk.git
-cd js-sdk
+git clone https://github.com/TinyCloudLabs/web-sdk.git
+cd web-sdk
 
 # Install dependencies
 bun install
@@ -165,35 +165,11 @@ bun install
 bun run build
 ```
 
-### Incremental checks
-
-Run `bun run check` after an edit. Smithers builds the workspace in dependency order,
-lints it and repairs missing or modified outputs from `.smithers-cache/`. Use
-`bun run build --filter=@tinycloud/web-sdk... --dry-run` to inspect a package's
-dependencies. Remove `--dry-run` to build them. Use `--force` to rerun tasks.
-
-For Web SDK work, `bun run affected` runs the workspace check and the Web SDK
-tests affected by local changes since HEAD. Use `--base=origin/master` to include
-committed changes, or `--dry-run` to see the selected files. An agent can run it
-once after each edit. It exits when the checks finish.
-
-Use `bun run ci:smithers` for the workspace and Web SDK checks together.
-For repeated checks on a trusted worker, add `--incremental`. This reuses
-successful offline results and builds CI artifacts. Run `bun run build:release`
-before packaging.
-
-### Running tests
+### Running Tests
 
 ```bash
-bun run test                             # package test scripts
-bun run test:web                         # every Web SDK unit test file
-bun run test:web --jobs=4 --shard=1/3    # first of three machines
+bun run test
 ```
-
-Give each machine the same checkout and a different shard number. Each test
-file gets isolated globals and a private home. The required Web SDK job
-runs the full file list and the separate Playwright suite. See the
-[workspace runner](scripts/smithers/README.md) for cache and selection rules.
 
 ## Contributing
 

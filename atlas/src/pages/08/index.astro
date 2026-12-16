@@ -22,9 +22,9 @@ const totalWorkspaces = explicitPackages + apps + testWorkspaces;
 <Atlas chapter="08" title={ch.title} crumb={`08 · ${ch.title}`}>
   <article class="prose" style="padding: 56px 64px; max-width: 1100px;">
     <div class="label">chapter 08 · {ch.read} · voice: {ch.voice}</div>
-    <h1 style="margin-top: 14px;">build topology — <span class="squig">bun, Smithers, wasm-pack</span></h1>
+    <h1 style="margin-top: 14px;">build topology — <span class="squig">bun, turbo, wasm-pack</span></h1>
     <p>
-      The js-sdk repo is a bun workspace orchestrated by <code>Smithers</code>, with a
+      The js-sdk repo is a bun workspace orchestrated by <code>turbo</code>, with a
       Rust crate that compiles to two <code>wasm-pack</code> targets. Three tools,
       one DAG, exactly one place each artifact lands. This chapter walks the
       pipeline from <code>git clone</code> to a publishable <code>dist/</code>.
@@ -47,11 +47,13 @@ const totalWorkspaces = explicitPackages + apps + testWorkspaces;
       during development.
     </p>
     <p>
-      <code>bun run check</code> asks Smithers to build and lint the workspace.
-      It keys each task on its files, toolchain and dependencies. On a repeat
-      run it verifies the output trees and restores missing or changed files
-      from <code>.smithers-cache/</code>. The Workspace workflow saves that
-      cache on master for future runs.
+      <code>turbo</code> sits on top, reading <code>turbo.json</code> to schedule
+      tasks across workspaces with a content-addressable cache. The cache is
+      what makes a fresh <code>build</code> on a clean machine cheap when
+      sources haven't changed: turbo signs the inputs, looks up the prior
+      <code>dist/</code>, and replays it. Remote cache is enabled (see
+      <code>remoteCache.teamId</code> in <code>turbo.json</code>) — CI shares
+      hits with anyone who pulls the cache token.
     </p>
     <p>
       <code>wasm-pack</code> is invoked twice from <code>packages/sdk-rs</code> — once
@@ -64,7 +66,7 @@ const totalWorkspaces = explicitPackages + apps + testWorkspaces;
 
     <h2>the dependency DAG</h2>
     <div class="mermaid-wrap" style="margin: 18px 0; height: 520px; position: relative;">
-      <span class="cap">build-dag.svg · bun run build --filter resolves bottom-up</span>
+      <span class="cap">build-dag.svg · turbo --filter resolves bottom-up</span>
 
       <!-- Layer 0: rust crate -->
       <div class="row gap-16 center" style="position: absolute; top: 36px; left: 32px; right: 32px; justify-content: center;">
@@ -171,18 +173,34 @@ const totalWorkspaces = explicitPackages + apps + testWorkspaces;
       so <code>tsup</code> can pick them up.
     </p>
 
-    <h2>Smithers pipeline — what runs when</h2>
+    <h2>turbo pipeline — what runs when</h2>
     <p>
-      <code>scripts/smithers/graph.mjs</code> reads the Bun workspace manifests.
-      Each package builds after its dependencies. Tests run after the package
-      build. The Rust build produces both web and Node WASM, and the Node
-      wrapper copies its bindings before running TypeScript.
+      <code>turbo.json</code> declares a small pipeline. The shape that matters:
+      <code>build</code> dependsOn <code>^build</code> (every workspace's deps build
+      first), <code>test</code> dependsOn <code>build</code>, and <code>build:wasm</code>
+      depends on a one-time <code>setup</code> task that's keyed to <code>Cargo.toml</code>
+      and <code>package.json</code> so it only re-runs when toolchains shift.
     </p>
+
+    <div class="card tinted" style="padding: 18px 20px; margin: 14px 0;">
+      <div class="label" style="margin-bottom: 8px;">turbo.json — task chain</div>
+      <pre class="mono" style="margin: 0; white-space: pre-wrap; font-size: 12px; color: var(--ink-2); line-height: 1.55;">{`setup       → keyed by Cargo.toml + package.json, caches .turbo/setup-cache
+build:wasm  → dependsOn [setup],   outputs web-sdk-wasm/**, node-sdk-wasm/**
+bundle      → dependsOn [build:wasm], outputs dist/**
+build       → dependsOn [^build],  outputs dist/**, build/**, web-sdk-wasm/**
+test        → dependsOn [build],   outputs coverage/**
+doc         → dependsOn [build]
+release     → dependsOn [build, test, lint]`}</pre>
+    </div>
+
     <p>
-      <code>bun run build --filter=@tinycloud/web-sdk...</code> builds the Web SDK
-      and its dependencies. Add <code>--dry-run</code> to inspect the graph.
-      <code>bun run dev:apps</code> builds dependencies and launches the
-      example app. Development servers and tests always run.
+      The <code>:build</code> vs <code>dev</code> story is the same shape as turbo
+      everywhere: <code>build</code> writes to <code>dist/</code> with caching on,
+      <code>dev</code> sets <code>cache: false</code> and <code>persistent: true</code>
+      so each workspace's watcher stays alive across the workspace tree.
+      <code>turbo dev --filter=./apps/web-sdk-example</code> is the practical entry
+      point for a UI-led loop — turbo brings up every dependency's watcher in
+      topological order and tears them all down on Ctrl-C.
     </p>
 
     <h2>where artifacts land</h2>
@@ -215,7 +233,7 @@ const totalWorkspaces = explicitPackages + apps + testWorkspaces;
         <code>workspace:*</code> deps, runs no scripts.</li>
       <li><code>bun --cwd packages/sdk-rs run setup</code> — runs <code>scripts/setup-rust.sh</code>
         once to ensure the rust toolchain + wasm-pack are present.</li>
-      <li><code>bun run build</code> — Smithers walks the DAG: sdk-rs wasm-pack first,
+      <li><code>bun run build</code> — turbo walks the DAG: sdk-rs wasm-pack first,
         then the two <code>*-sdk-wasm</code> packages, then sdk-core / sdk-services,
         then web-sdk / node-sdk / cli in parallel.</li>
     </ol>
@@ -223,7 +241,7 @@ const totalWorkspaces = explicitPackages + apps + testWorkspaces;
       <code>bun run clean</code> at the root drops every <code>dist/</code>,
       every <code>node_modules/</code>, the wasm output dirs, and the rust
       <code>target/</code> — full reset. <code>bun run demo:build</code> and
-      <code>bun run node-demo</code> are <code>bun run build --filter</code> shortcuts for
+      <code>bun run node-demo</code> are <code>turbo --filter</code> shortcuts for
       bringing up just the example apps with their transitive deps.
     </p>
 
@@ -240,7 +258,7 @@ const totalWorkspaces = explicitPackages + apps + testWorkspaces;
     <ul class="col gap-4">
       <li class="mono">/atlas/data/inventory.json</li>
       <li class="mono">package.json (root) — workspaces, scripts</li>
-      <li class="mono">scripts/smithers/graph.mjs — task graph</li>
+      <li class="mono">turbo.json — task pipeline</li>
       <li class="mono">packages/sdk-rs/package.json — wasm-pack invocations</li>
     </ul>
 

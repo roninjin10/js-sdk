@@ -10,7 +10,7 @@
 // fails on the wrong exit code, the wrong output, or any `TypeError` / `ERR_*`
 // in its output.
 
-import { execFile } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,16 +42,16 @@ globalThis[Symbol.for("@tinycloud/cli/replication-registry")] = {
 `);
 
 function run(args, nodeArgs = []) {
-  const profile = mkdtempSync(join(home, "profile-"));
   const started = performance.now();
-  return new Promise(done => execFile(process.execPath, [...nodeArgs, bin, ...args], {
-    cwd: profile,
-    env: { PATH: process.env.PATH, HOME: profile, TC_HOME: join(profile, "tc"), TMPDIR: profile, TINYCLOUD_CLI_LOGS: "0", NO_COLOR: "1" },
+  const result = spawnSync(process.execPath, [...nodeArgs, bin, ...args], {
+    cwd: home,
+    env: { PATH: process.env.PATH, HOME: home, TC_HOME: join(home, "tc"), TMPDIR: home, TINYCLOUD_CLI_LOGS: "0", NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     timeout: 60_000,
-  }, (error, stdout, stderr) => done({
-    status: error ? error.code : 0, signal: error?.signal, stdout, stderr, ms: performance.now() - started,
-  })).stdin.end());
+  });
+  const ms = performance.now() - started;
+  return { status: result.status, signal: result.signal, stdout: result.stdout ?? "", stderr: result.stderr ?? "", ms };
 }
 
 const cases = [
@@ -81,13 +81,10 @@ const cases = [
 let failed = 0;
 try {
   console.log(`Node ${process.versions.node}, ${bin} (${version})`);
-  // Each command sees an empty profile. Keep the timeout test's full
-  // three-second wait while the other cases run, then report in order.
-  const results = await Promise.all(cases.map(([, args, , nodeArgs]) => run(args, nodeArgs)));
-  for (const [i, [name, args, ok]] of cases.entries()) {
-    const result = results[i];
+  for (const [name, args, ok, nodeArgs] of cases) {
+    const result = run(args, nodeArgs);
     const crashed = /\bTypeError\b|\bERR_[A-Z0-9_]+\b/.exec(result.stdout + result.stderr);
-    if (Number.isInteger(result.status) && !result.signal && ok(result) && !crashed) {
+    if (ok(result) && !crashed) {
       console.log(`ok   ${name}`);
       continue;
     }

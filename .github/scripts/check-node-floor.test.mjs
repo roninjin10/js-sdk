@@ -217,19 +217,3 @@ test("the script exits 1 on a hit and 0 on a clean workspace", () => {
     assert.match(result.stdout, /Checked 1 source files in 1 packages/);
   });
 });
-
-test("warm scans recheck edits, floor changes, and damaged records", () => {
-  withWorkspace({ cli: { engines: ">=20.3.0", files: { "src/x.ts": "AbortSignal.any([])" } } }, root => {
-    const cache = join(root, "cache");
-    const check = () => checkWorkspace(root, cache).problems;
-    assert.deepEqual(check(), []);
-    assert.deepEqual(check(), []);
-    const dir = join(root, "packages/cli");
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@fx/cli", engines: { node: ">=20.0.0" } }));
-    assert.match(check().join(), /AbortSignal.any/);
-    writeFileSync(join(dir, "src/x.ts"), "Promise.withResolvers()");
-    assert.match(check().join(), /Promise.withResolvers/);
-    writeFileSync(join(cache, "floor.json"), "broken");
-    assert.match(check().join(), /Promise.withResolvers/);
-  });
-});
