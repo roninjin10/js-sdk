@@ -29,7 +29,7 @@ for name, rows in series.items():
             assert "ci#cli" not in row["verified"] or row["auditCli"] > 0
             assert "ci#reference" not in row["verified"] or row["auditReference"] > 0
             assert sorted(x.split()[0] for x in row["phases"] if x.startswith("ci#")) == [
-                "ci#cli", "ci#exports", "ci#node-floor", "ci#reference", "ci#web"]
+                "ci#cli", "ci#exports", "ci#node-floor", "ci#reference", "ci#tests"]
 
 def stats(rows):
     t = [r["wall"] / 1000 for r in rows]

@@ -9,33 +9,33 @@
   },
   "smithers": {
     "n": 100,
-    "mean": 37.37552,
-    "median": 13.221499999999999,
-    "p95": 117.68,
-    "under30": 67,
+    "mean": 33.8621,
+    "median": 17.996499999999997,
+    "p95": 100.531,
+    "under30": 66,
     "files": 15030,
     "executed": 5503,
     "reused": 9527,
     "web_audits": 64,
-    "cli_audits": 50,
-    "reference_audits": 67,
-    "ratio": 5.246584930457154,
+    "cli_audits": 49,
+    "reference_audits": 66,
+    "ratio": 5.790953307680268,
     "faster_than_turbo": 100
   },
   "webRebuilt": {
-    "n": 33,
-    "mean": 98.6279393939394,
-    "median": 103.392,
-    "p95": 135.776,
+    "n": 34,
+    "mean": 82.94376470588236,
+    "median": 88.63300000000001,
+    "p95": 112.049,
     "under30": 0,
-    "files": 4988
+    "files": 5140
   },
   "webReused": {
-    "n": 67,
-    "mean": 7.206417910447761,
-    "median": 2.654,
-    "p95": 21.497,
-    "under30": 67,
-    "files": 10042
+    "n": 66,
+    "mean": 8.57760606060606,
+    "median": 3.465,
+    "p95": 22.807,
+    "under30": 66,
+    "files": 9890
   }
 }
