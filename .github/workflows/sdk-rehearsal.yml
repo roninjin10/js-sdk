@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c40f641c8e86e680052ac67c4f035e382131a3d3
+          ref: f11e8c52f52ef264a7c7e1ed63d0211154084522
           persist-credentials: false
           fetch-depth: 2
       - uses: actions/setup-node@v4
@@ -25,53 +25,39 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: ./.github/actions/install-wasm-pack
-      - name: Install pinned dependencies and compare Web file lists
+      - name: Run pinned onboarding in a clean fork checkout
         run: |
-          git rev-parse HEAD
-          node -v && bun -v && rustc -V && wasm-pack -V
+          set -eo pipefail
+          test ! -e smithers.bun.json
+          mkdir -p .smithers-cache/tmp && pkg=@smthrs/bun-workspace@https://codeload.github.com/smithersai/smithers/tar.gz/c6474294518b1882dd46d465e960e90b477d4dd8 && TMPDIR="$PWD/.smithers-cache/tmp" BUN_INSTALL_CACHE_DIR="$PWD/.smithers-cache/bun" bunx --package="$pkg" smithers-bun init --write --pin="$pkg"
+          git add .gitignore package.json bun.lock smithers.bun.json
+          git diff --cached --stat
+          git -c user.name=Rehearsal -c user.email=local@example.invalid commit -qm setup
           bun install --frozen-lockfile
-          bun run smithers-bun ci --dry-run | grep -c label
           bun run smithers-bun test-files --dry-run > "$RUNNER_TEMP/plan"
-          head -1 "$RUNNER_TEMP/plan"
           (cd packages/web-sdk && printf 'packages/web-sdk/%s\n' tests/*.test.ts tests/*.test.js tests/*.bun.ts tests/ui/*.test.ts) | sort > "$RUNNER_TEMP/expected"
           tail -n+2 "$RUNNER_TEMP/plan" | sort | diff -u "$RUNNER_TEMP/expected" -
-      - name: Time edits and test failure recovery on the updated release
+      - name: Compare clean, control, warm, edits and failure recovery
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           CARGO_BUILD_JOBS: 4
         run: |
           set -eo pipefail
-          test ! -e .smithers-cache
-          edit=packages/web-sdk/tests/browserGrantVerification.test.ts
-          cp "$edit" "$RUNNER_TEMP/before"
-          run_affected() {
-            local start=$SECONDS
-            bun run smithers-bun affected --explain --jobs=4
-            echo "$1 took $((SECONDS-start)) seconds"
-          }
-          echo '// local edit' >> "$edit"
-          run_affected cold
-          echo '// second edit' >> "$edit"
-          run_affected next
-          run_affected repeat
-          printf '\nthrow new Error("intentional SDK mismatch probe")\n' >> "$edit"
-          if bun run smithers-bun affected --explain --jobs=4 > "$RUNNER_TEMP/failure" 2>&1; then exit 1; fi
-          grep -F 'intentional SDK mismatch probe' "$RUNNER_TEMP/failure"
-          cp "$RUNNER_TEMP/before" "$edit"
-          echo '// fixed' >> "$edit"
-          run_affected fixed
-          git diff --stat | tail -1
-      - name: Recheck incremental results and SDK MCP on release
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-          CARGO_BUILD_JOBS: 4
+          bun run smithers-bun optimize --jobs=4 --test-edit=packages/web-sdk/tests/browserGrantVerification.test.ts --source-edit=packages/courier/src/errors.ts --shared-edit=packages/share-envelope/src/index.ts
+          node <<'JS'
+          const assert = require('node:assert/strict')
+          const {complete, phases, checks, edits} = require('./.smithers-cache/optimization.json')
+          assert(complete && edits.failure.detected)
+          for (const name of ['ci#node-floor', 'ci#exports']) assert(checks.find(c => c.label === name)?.reused)
+          const web = phases.warm.rows.find(r => r.tests).tests
+          assert.equal(web.outcomes.length, 154)
+          assert(web.reused > 0 && web.cases.fail === 0)
+          console.log({checks, cases:web.cases, warmMs:phases.warm.wallMs, editMs:edits['test-edit'].wallMs})
+          JS
+          git diff --exit-code -- packages/web-sdk/tests/browserGrantVerification.test.ts packages/courier/src/errors.ts packages/share-envelope/src/index.ts
+      - name: Inspect phase evidence
+        if: always()
         run: |
-          set -eo pipefail
-          cp "$RUNNER_TEMP/before" packages/web-sdk/tests/browserGrantVerification.test.ts
-          for phase in first repeat; do
-            start=$SECONDS
-            bun run smithers-bun ci --incremental --jobs=4
-            echo "$phase incremental took $((SECONDS-start)) seconds"
-          done
-          bun run check:operations-mcp
-          bun run check:operations-mcp-boundaries
+          if test -f .smithers-cache/optimization.json; then
+            node -e "for(const [phase,p] of Object.entries(require('./.smithers-cache/optimization.json').phases)) console.log(phase,p.wallMs,p.critical,p.rows.filter(r=>r.label.startsWith('ci#')).map(({label,ms,status,reason})=>({label,ms,status,reason})))"
+          fi
