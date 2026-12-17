@@ -29,7 +29,7 @@ jobs:
         run: |
           set -eo pipefail
           test ! -e smithers.bun.json
-          mkdir -p .smithers-cache/tmp && pkg=@smthrs/bun-workspace@https://codeload.github.com/smithersai/smithers/tar.gz/c6474294518b1882dd46d465e960e90b477d4dd8 && TMPDIR="$PWD/.smithers-cache/tmp" BUN_INSTALL_CACHE_DIR="$PWD/.smithers-cache/bun" bunx --package="$pkg" smithers-bun init --write --pin="$pkg"
+          mkdir -p .smithers-cache/tmp && pkg=@smthrs/bun-workspace@https://codeload.github.com/smithersai/smithers/tar.gz/4819a5226f69f92c7ccf17dff128a5fb05ac6f0b && TMPDIR="$PWD/.smithers-cache/tmp" BUN_INSTALL_CACHE_DIR="$PWD/.smithers-cache/bun" bunx --package="$pkg" smithers-bun init --write --pin="$pkg"
           git add .gitignore package.json bun.lock smithers.bun.json
           git diff --cached --stat
           git -c user.name=Rehearsal -c user.email=local@example.invalid commit -qm setup
@@ -43,10 +43,10 @@ jobs:
           CARGO_BUILD_JOBS: 4
         run: |
           set -eo pipefail
-          bun run smithers-bun optimize --jobs=4 --test-edit=packages/web-sdk/tests/browserGrantVerification.test.ts --source-edit=packages/courier/src/errors.ts --shared-edit=packages/share-envelope/src/index.ts
+          bun run smithers-bun optimize --jobs=4 --test-edit=packages/web-sdk/tests/browserGrantVerification.test.ts --source-edit=packages/web-sdk/src/adapters/BrowserWasmBindings.ts --shared-edit=packages/share-envelope/src/index.ts
           node <<'JS'
           const assert = require('node:assert/strict')
-          const {complete, phases, checks, edits} = require('./.smithers-cache/optimization.json')
+          const {complete, phases, checks, edits} = require('./.smithers-cache/profile-optimization.json')
           assert(complete && edits.failure.detected)
           for (const name of ['ci#node-floor', 'ci#exports']) assert(checks.find(c => c.label === name)?.reused)
           const web = phases.warm.rows.find(r => r.tests).tests
@@ -54,10 +54,10 @@ jobs:
           assert(web.reused > 0 && web.cases.fail === 0)
           console.log({checks, cases:web.cases, warmMs:phases.warm.wallMs, editMs:edits['test-edit'].wallMs})
           JS
-          git diff --exit-code -- packages/web-sdk/tests/browserGrantVerification.test.ts packages/courier/src/errors.ts packages/share-envelope/src/index.ts
+          git diff --exit-code -- packages/web-sdk/tests/browserGrantVerification.test.ts packages/web-sdk/src/adapters/BrowserWasmBindings.ts packages/share-envelope/src/index.ts
       - name: Inspect phase evidence
         if: always()
         run: |
-          if test -f .smithers-cache/optimization.json; then
-            node -e "for(const [phase,p] of Object.entries(require('./.smithers-cache/optimization.json').phases)) console.log(phase,p.wallMs,p.critical,p.rows.filter(r=>r.label.startsWith('ci#')).map(({label,ms,status,reason})=>({label,ms,status,reason})))"
+          if test -f .smithers-cache/profile-optimization.json; then
+            node -e "for(const [phase,p] of Object.entries(require('./.smithers-cache/profile-optimization.json').phases)) console.log(phase,p.wallMs,p.critical,p.rows.filter(r=>r.label.startsWith('ci#')).map(({label,ms,status,reason})=>({label,ms,status,reason})))"
           fi
