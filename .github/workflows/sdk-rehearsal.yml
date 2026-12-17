@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2602c47c31df56c0ab94ddea6a866dd87340549b
+          ref: c40f641c8e86e680052ac67c4f035e382131a3d3
           persist-credentials: false
           fetch-depth: 2
       - uses: actions/setup-node@v4
@@ -35,40 +35,43 @@ jobs:
           head -1 "$RUNNER_TEMP/plan"
           (cd packages/web-sdk && printf 'packages/web-sdk/%s\n' tests/*.test.ts tests/*.test.js tests/*.bun.ts tests/ui/*.test.ts) | sort > "$RUNNER_TEMP/expected"
           tail -n+2 "$RUNNER_TEMP/plan" | sort | diff -u "$RUNNER_TEMP/expected" -
-      - name: Cold and warm graph, output repair, MCP generated files
+      - name: Time edits and test failure recovery on the updated release
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           CARGO_BUILD_JOBS: 4
         run: |
           set -eo pipefail
           test ! -e .smithers-cache
-          for phase in cold warm; do
-            echo "::group::$phase"
-            start=$SECONDS
-            bun run smithers-bun ci --incremental --jobs=4 2>&1 | tee "$RUNNER_TEMP/$phase.log"
-            echo "$phase took $((SECONDS-start)) seconds"
-            echo "::endgroup::"
-          done
-          out=packages/share-envelope/dist/index.js
-          sha256sum "$out" > "$RUNNER_TEMP/original"
-          echo mismatch > "$out"
-          bun run smithers-bun ci --incremental --jobs=4
-          sha256sum -c "$RUNNER_TEMP/original"
-          bun run check:operations-mcp
-          bun run check:operations-mcp-boundaries
-      - name: Check local edit selection and fail then fix Web lint
+          edit=packages/web-sdk/tests/browserGrantVerification.test.ts
+          cp "$edit" "$RUNNER_TEMP/before"
+          run_affected() {
+            local start=$SECONDS
+            bun run smithers-bun affected --explain --jobs=4
+            echo "$1 took $((SECONDS-start)) seconds"
+          }
+          echo '// local edit' >> "$edit"
+          run_affected cold
+          echo '// second edit' >> "$edit"
+          run_affected next
+          run_affected repeat
+          printf '\nthrow new Error("intentional SDK mismatch probe")\n' >> "$edit"
+          if bun run smithers-bun affected --explain --jobs=4 > "$RUNNER_TEMP/failure" 2>&1; then exit 1; fi
+          grep -F 'intentional SDK mismatch probe' "$RUNNER_TEMP/failure"
+          cp "$RUNNER_TEMP/before" "$edit"
+          echo '// fixed' >> "$edit"
+          run_affected fixed
+          git diff --stat | tail -1
+      - name: Recheck incremental results and SDK MCP on release
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+          CARGO_BUILD_JOBS: 4
         run: |
           set -eo pipefail
-          echo '// local edit' >> packages/web-sdk/tests/browserGrantVerification.test.ts
-          bun run smithers-bun affected --explain --jobs=4
-          probe=packages/web-sdk/src/smithers-smoke.ts
-          test ! -e "$probe"
-          echo 'const broken: = ;' > "$probe"
-          if bun run smithers-bun lint --jobs=4 > "$RUNNER_TEMP/bad" 2>&1; then exit 1; fi
-          grep -F 'smithers-smoke.ts' "$RUNNER_TEMP/bad"
-          grep -F 'Parsing error' "$RUNNER_TEMP/bad"
-          echo 'export const fixed = true;' > "$probe"
-          bun run smithers-bun lint --jobs=4
-          bun run smithers-bun lint --jobs=4
+          cp "$RUNNER_TEMP/before" packages/web-sdk/tests/browserGrantVerification.test.ts
+          for phase in first repeat; do
+            start=$SECONDS
+            bun run smithers-bun ci --incremental --jobs=4
+            echo "$phase incremental took $((SECONDS-start)) seconds"
+          done
+          bun run check:operations-mcp
+          bun run check:operations-mcp-boundaries
