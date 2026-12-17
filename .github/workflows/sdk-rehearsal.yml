@@ -1,0 +1,74 @@
+name: SDK fork rehearsal
+on:
+  push:
+    branches: [rehearsal/sdk-local-1217]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'roninjin10/js-sdk'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2602c47c31df56c0ab94ddea6a866dd87340549b
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.19.4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/install-wasm-pack
+      - name: Install pinned dependencies and compare Web file lists
+        run: |
+          git rev-parse HEAD
+          node -v && bun -v && rustc -V && wasm-pack -V
+          bun install --frozen-lockfile
+          bun run smithers-bun ci --dry-run | grep -c label
+          bun run smithers-bun test-files --dry-run > "$RUNNER_TEMP/plan"
+          head -1 "$RUNNER_TEMP/plan"
+          (cd packages/web-sdk && printf 'packages/web-sdk/%s\n' tests/*.test.ts tests/*.test.js tests/*.bun.ts tests/ui/*.test.ts) | sort > "$RUNNER_TEMP/expected"
+          tail -n+2 "$RUNNER_TEMP/plan" | sort | diff -u "$RUNNER_TEMP/expected" -
+      - name: Cold and warm graph, output repair, MCP generated files
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          CARGO_BUILD_JOBS: 4
+        run: |
+          set -eo pipefail
+          test ! -e .smithers-cache
+          for phase in cold warm; do
+            echo "::group::$phase"
+            start=$SECONDS
+            bun run smithers-bun ci --incremental --jobs=4 2>&1 | tee "$RUNNER_TEMP/$phase.log"
+            echo "$phase took $((SECONDS-start)) seconds"
+            echo "::endgroup::"
+          done
+          out=packages/share-envelope/dist/index.js
+          sha256sum "$out" > "$RUNNER_TEMP/original"
+          echo mismatch > "$out"
+          bun run smithers-bun ci --incremental --jobs=4
+          sha256sum -c "$RUNNER_TEMP/original"
+          bun run check:operations-mcp
+          bun run check:operations-mcp-boundaries
+      - name: Check local edit selection and fail then fix Web lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          set -eo pipefail
+          echo '// local edit' >> packages/web-sdk/tests/browserGrantVerification.test.ts
+          bun run smithers-bun affected --explain --jobs=4
+          probe=packages/web-sdk/src/smithers-smoke.ts
+          test ! -e "$probe"
+          echo 'const broken: = ;' > "$probe"
+          if bun run smithers-bun lint --jobs=4 > "$RUNNER_TEMP/bad" 2>&1; then exit 1; fi
+          grep -F 'smithers-smoke.ts' "$RUNNER_TEMP/bad"
+          grep -F 'Parsing error' "$RUNNER_TEMP/bad"
+          echo 'export const fixed = true;' > "$probe"
+          bun run smithers-bun lint --jobs=4
+          bun run smithers-bun lint --jobs=4
