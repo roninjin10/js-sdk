@@ -71,6 +71,7 @@
     "test:esm": "node tests/esm-compat/test.mjs",
     "release": "./scripts/release.sh",
     "publish": "./scripts/publish.sh",
+    "check:workspace": "bun run all build //.smithers:build //.smithers:lint",
     "build:web": "bun run all build //.smithers:build_packages_web-sdk",
     "test:web": "bun run all test '//.smithers/web:*' --jobs 4",
     "test:affected": "bun run all affected test '//.smithers/web:*' --jobs 4",

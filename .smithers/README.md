@@ -9,6 +9,10 @@ bun run build
 bun run lint
 bun run test
 bun run dev
+bun run check:workspace
+bun run build:web
+bun run test:web
+bun run test:affected
 bun run all build //.smithers:build --plan
 bun run all build //.smithers:build --no-cache
 ```

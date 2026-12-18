@@ -74,7 +74,7 @@ jobs:
       # a subset; this is the only job that compiles `packages/vfs`,
       # `packages/server`, and `apps/**` — all of which are published or shipped
       # and none of which any other workflow builds.
-      - name: Build every workspace package
+      - name: Build and lint every workspace package
         env:
           BUILD_SETUP_ENABLED: "true"
           # The web-sdk webpack build (ten ts-loader programs) exceeds Node's
@@ -82,13 +82,7 @@ jobs:
           # repo has 16 GB RAM; Smithers passes NODE_OPTIONS through, so this reaches
           # every task process.
           NODE_OPTIONS: --max-old-space-size=6144
-        run: bun run build
-
-      - name: Lint every workspace package
-        env:
-          # bun run lint can exceed Node's default ~2 GB heap (TC-2952).
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: bun run lint
+        run: bun run check:workspace
 
       # The built CLI under this job's Node 20 (which must be >= the highest
       # floor a package declares, 20.3.0): offline commands only (TC-4279).
