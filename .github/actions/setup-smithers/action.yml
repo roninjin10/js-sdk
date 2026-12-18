@@ -1,0 +1,13 @@
+name: Set up Smithers
+description: Install the locked Smithers CLI for Bun workspace scripts
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24.22.3
+    - uses: oven-sh/setup-bun@f4d14e03ff726c06358e5557344e1da148b56cf7
+      with:
+        bun-version: 1.4.5
+    - shell: bash
+      run: bun install --cwd .smithers --frozen-lockfile --ignore-scripts

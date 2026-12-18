@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "@smthrs/build-cli": "1.0.0-rc.23",
+    "@smthrs/targets": "1.0.0-rc.23"
+  }
+}

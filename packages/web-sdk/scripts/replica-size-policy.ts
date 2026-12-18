@@ -6065,7 +6065,7 @@ function isMeasuredTest(path: string): boolean {
 
 function isMeasuredArtifactInput(path: string): boolean {
   return path === "bun.lock" || path === "package.json" || path === "bunfig.toml" ||
-    path === "turbo.json" || /^tsconfig(?:\.[^/]+)?\.json$/.test(path) ||
+    path.startsWith(".smithers/") || /^tsconfig(?:\.[^/]+)?\.json$/.test(path) ||
     path === ".github/workflows/replica-e2e.yml" ||
     (path.startsWith("packages/cli/") && !isCliNonInput(path)) ||
     measuredPackagePrefixes.some((prefix) => path.startsWith(prefix));

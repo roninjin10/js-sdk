@@ -2,8 +2,8 @@ import { Smithers as S } from "@smthrs/targets";
 
 const runtime = S.Runtime.Bun({ version: ">=1.4.0" });
 
-export const Workspace = S.Workspace("tinycloud-web-sdk", {
-  repository: "git+https://github.com/TinyCloudLabs/js-sdk.git",
+export const Workspace = S.Workspace("workspace", {
+  repository: "git+https://github.com/tinycloudlabs/js-sdk.git",
   cache: S.Cache({ directory: ".flows" }),
   runtime,
   packageManager: S.PackageManager.BunPackages({ runtime }),

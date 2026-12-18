@@ -191,7 +191,7 @@ triggers on such a ref) and seals the sha and delta in the plan through a review
 pushes it.
 
 The build job (no secrets) checks the route head and release commit, checks out the release commit, installs
-with `--frozen-lockfile`, builds the plan's packages through turbo and packs. The stage job (the only one with
+with `--frozen-lockfile`, builds the plan's packages through the release commit’s build script and packs. The stage job (the only one with
 `NPM_TOKEN`) re-verifies the tarballs against the plan at the route commit, fills the release commit's package
 directories with them, re-packs each to exactly the verified bytes, and publishes the directory with
 `--tag staging --ignore-scripts` in dependency order. Publishing from the release checkout makes npm record

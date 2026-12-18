@@ -7,7 +7,7 @@ build
 /target
 /docs/atlas/
 .npmrc
-.turbo
+/.flows/
 .svelte-kit
 */dist/**/*
 
@@ -31,4 +31,3 @@ packages/operations/dist/
 packages/replica/dist/
 packages/courier/dist/
 packages/mcp/dist/
-/.flows/

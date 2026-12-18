@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "description": "",
   "private": true,
-  "packageManager": "bun@1.2.0",
+  "packageManager": "bun@1.4.5",
   "workspaces": [
     "packages/web-sdk",
     "packages/bootstrap",
@@ -26,11 +26,7 @@
     "tests/*"
   ],
   "scripts": {
-    "smithers": "bunx --ignore-scripts --package=@smthrs/build-cli@1.0.0-rc.23 smithers-build",
-    "build": "turbo build",
-    "build:release": "turbo build",
-    "dev": "turbo dev",
-    "test": "turbo test",
+    "build:release": "bun run build --no-cache",
     "typecheck:operations": "bun run --cwd packages/operations typecheck",
     "check:node-floor": "node .github/scripts/check-node-floor.mjs",
     "smoke:cli-node20": "node .github/scripts/cli-node20-smoke.mjs",
@@ -38,15 +34,14 @@
     "check:operations-mcp": "bun scripts/generate-operations-mcp.ts --check",
     "check:operations-mcp-boundaries": "bun scripts/check-operations-mcp.ts",
     "check:operations-mcp-pack": "bun scripts/check-operations-mcp-pack.ts",
-    "lint": "turbo lint",
     "clean": "./scripts/clean.sh",
-    "doc": "turbo doc",
-    "dev:apps": "turbo dev --filter=./apps/web-sdk-example",
-    "demo:build": "turbo build --filter=tinycloud-web-sdk-example-app",
-    "openkey-demo:build": "turbo build --filter=tinycloud-openkey-example-app...",
+    "doc": "bun run all build //.smithers:doc",
+    "dev:apps": "bun run all build //.smithers:dev_apps_web-sdk-example",
+    "demo:build": "bun run all build //.smithers:build_apps_web-sdk-example",
+    "openkey-demo:build": "bun run all build //.smithers:build_apps_openkey-example",
     "demo:test": "bun --cwd apps/web-sdk-example run test",
     "demo:test:e2e": "bun --cwd apps/web-sdk-example run test:e2e",
-    "node-demo": "turbo build --filter=@tinycloud/node-sdk... && bun run --cwd apps/node-demo src/demo.ts",
+    "node-demo": "bun run all build //.smithers:build_packages_node-sdk && bun run --cwd apps/node-demo src/demo.ts",
     "node-demo:run": "bun run --cwd apps/node-demo src/demo.ts",
     "node-demo:run:delegation": "bun run --cwd apps/node-demo src/demo-delegation-api.ts",
     "node-test": "bun run --cwd packages/node-sdk build && bun run --cwd apps/node-demo src/test-space.ts",
@@ -64,7 +59,7 @@
     "docs:dev": "cd documentation && bun run docs:dev",
     "docs:build": "cd documentation && bun run docs:build",
     "docs:serve": "cd documentation && bun run serve",
-    "docs:generate-api": "turbo doc:documenter",
+    "docs:generate-api": "bun run all build //.smithers:doc_documenter",
     "docs:deploy": "cd documentation && bun run docs:deploy",
     "atlas:dev": "cd atlas && bun run dev",
     "atlas:build": "cd atlas && bun run build",
@@ -75,7 +70,15 @@
     "changeset:publish": "bun changeset publish --access public",
     "test:esm": "node tests/esm-compat/test.mjs",
     "release": "./scripts/release.sh",
-    "publish": "./scripts/publish.sh"
+    "publish": "./scripts/publish.sh",
+    "build:web": "bun run all build //.smithers:build_packages_web-sdk",
+    "test:web": "bun run all test '//.smithers/web:*' --jobs 4",
+    "test:affected": "bun run all affected test '//.smithers/web:*' --jobs 4",
+    "all": ".smithers/node_modules/.bin/smithers-build",
+    "build": "bun run all build //.smithers:build",
+    "lint": "bun run all build //.smithers:lint",
+    "test": "bun run all build //.smithers:test",
+    "dev": "bun run all build //.smithers:dev"
   },
   "devDependencies": {
     "@changesets/cli": "^2.31.1",
@@ -92,8 +95,7 @@
     "@tinycloud/web-sdk-wasm": "workspace:*",
     "@tinycloud/node-sdk-wasm": "workspace:*",
     "@tinycloud/node-sdk": "workspace:*",
-    "tsup": "^8.5.1",
-    "turbo": "^2.11.9"
+    "tsup": "^8.5.1"
   },
   "overrides": {
     "@types/react": "^18.3.18",

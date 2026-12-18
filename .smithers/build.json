@@ -1,0 +1,69 @@
+{
+  "inputs": [
+    "tsconfig.base.json",
+    "bunfig.toml",
+    "Cargo.*",
+    "scripts/**/*",
+    ".smithers/build.json"
+  ],
+  "outputs": {
+    "packages/web-sdk": [
+      "dist"
+    ],
+    "packages/bootstrap": [
+      "dist"
+    ],
+    "packages/sdk-core": [
+      "dist"
+    ],
+    "packages/share-envelope": [
+      "dist"
+    ],
+    "packages/share-sdk": [
+      "dist"
+    ],
+    "packages/sdk-services": [
+      "dist"
+    ],
+    "packages/sdk-rs": [
+      "web-sdk-wasm",
+      "node-sdk-wasm"
+    ],
+    "packages/sdk-rs/packages/web": [
+      "dist"
+    ],
+    "packages/sdk-rs/packages/node": [
+      "dist"
+    ],
+    "packages/node-sdk": [
+      "dist"
+    ],
+    "packages/server": [
+      "dist"
+    ],
+    "packages/vfs": [
+      "dist"
+    ],
+    "packages/operations": [
+      "dist"
+    ],
+    "packages/replica": [
+      "dist"
+    ],
+    "packages/mcp": [
+      "dist"
+    ],
+    "packages/courier": [
+      "dist"
+    ],
+    "packages/cli": [
+      "dist"
+    ],
+    "tests/sdk-services": [
+      "dist"
+    ],
+    "apps/openkey-example": [
+      "build"
+    ]
+  }
+}

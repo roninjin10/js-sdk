@@ -1,57 +1,65 @@
-import { globSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, globSync, readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { Smithers as S } from "@smthrs/targets";
 
-// Match web-sdk-tests.yml. Each test needs a fresh Bun process and private home.
-const web = "packages/web-sdk";
-const patterns = ["tests/*.test.ts", "tests/*.test.js", "tests/*.bun.ts", "tests/ui/*.test.ts"];
-const files = globSync(patterns, { cwd: new URL("../packages/web-sdk/", import.meta.url) }).sort();
-if (!files.length) throw new Error("No Web SDK tests found");
-
-// S.glob respects .gitignore, but some tests import generated bundles directly.
 const root = join(import.meta.dirname, "..");
-const bundles = globSync(["packages/*/dist/**/*", "packages/sdk-rs/packages/*/dist/**/*"], {
-  cwd: root,
-  withFileTypes: true,
-})
-  .filter((entry) => entry.isFile())
-  .map((entry) => relative(root, join(entry.parentPath, entry.name)))
-  .sort();
+const read = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8"));
+const manifest = read("package.json");
+const members: string[] = manifest.workspaces;
+if (members.some(dir => dir.startsWith("/") || dir.includes("..") || dir.includes("\\"))) {
+  throw new Error("Expected repository-relative workspace members");
+}
+const packages = globSync(members.map((dir: string) => dir + "/package.json"), {
+  cwd: root, exclude: ["**/node_modules/**"],
+}).sort().map(path => ({ ...read(path), dir: dirname(path) }));
+const byName = new Map(packages.map(pkg => [pkg.name, pkg] as const));
+const dirs = packages.map(pkg => pkg.dir.replaceAll("/", "_"));
+if (new Set(dirs).size !== dirs.length) throw new Error("Duplicate workspace label");
+if (!packages.length || byName.size !== packages.length) throw new Error("Missing or duplicate workspace packages");
 
-const shared = S.Filegroup({
-  srcs: [
-    S.file("//package.json"),
-    S.file("//bun.lock"),
-    S.file("//bunfig.toml"),
-    S.file("//tsconfig.base.json"),
-    S.file("//.github/scripts/run-private-tests.sh"),
-    ...bundles.map((path) => S.file(`//${path}`)),
-    S.glob("//packages/**/*", {
-      exclude: [
-        "//packages/**/node_modules/**",
-        "//packages/**/.turbo/**",
-        ...patterns.map((pattern) => `//${web}/${pattern}`),
-      ],
-    }),
-  ],
-});
+type Task = ReturnType<typeof S.Shell.Build>;
+const tasks: Record<string, Task> = {};
+const label = (dir: string, task: string) => task.replaceAll(":", "_") + "_" + dir.replaceAll("/", "_");
+const group = (data: Task[]) => S.Shell.Build({ shell: ":", cache: false, sandbox: "none", data });
+const active = new Set<string>();
+const tools = [S.Host.bin("node"), S.Host.bin("bun")];
+const inheritEnv = ["HOME", "NODE_OPTIONS", "CI", "BUILD_SETUP_ENABLED", "CARGO_HOME", "RUSTUP_HOME", "CARGO_BUILD_JOBS", "GITHUB_PATH"];
 
-const targets = Object.fromEntries(files.map((file) => [
-  file.replaceAll("/", "_"),
-  S.Shell.Test({
-    bin: S.Host.bin("bash"),
-    tools: [S.Host.bin("bun"), S.Host.bin("node")],
-    args: [
-      "-c",
-      'cd packages/web-sdk && exec bash ../../.github/scripts/run-private-tests.sh bun test "./$1"',
-      "web-test",
-      file,
-    ],
-    data: [shared, S.file(`//${web}/${file}`)],
-    env: { BUN_JSC_useConcurrentJIT: "0", OPENCREDENTIALS_FIXTURE_OPTIONAL: "1" },
-    sandbox: "none",
-  }),
-]));
-if (Object.keys(targets).length !== files.length) throw new Error("Duplicate Web SDK test label");
+// Each dependency builds before its consumer, including through scriptless packages.
+function target(pkg: typeof packages[number], task: string): Task {
+  const key = label(pkg.dir, task);
+  if (tasks[key]) return tasks[key];
+  if (active.has(key)) throw new Error("Workspace cycle at " + key);
+  active.add(key);
+  const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies })
+    .filter(name => byName.has(name)).sort().map(name => target(byName.get(name), "build"));
+  const before = task === "doc:documenter" ? [target(pkg, "doc:extractor")]
+    : ["test", "doc", "doc:extractor"].includes(task) ? [target(pkg, "build")] : deps;
+  const outputs = task === "build" ? outputDirs[pkg.dir] : undefined;
+  const command = ["run", "--cwd", pkg.dir, task];
+  const privateTest = task === "test" && existsSync(join(root, ".github/scripts/run-private-tests.sh"));
+  tasks[key] = !pkg.scripts?.[task] ? group(before) : S.Shell.Build({
+    bin: S.Host.bin(privateTest ? "bash" : "bun"),
+    args: privateTest ? [".github/scripts/run-private-tests.sh", "bun", ...command] : command,
+    tools, inheritEnv, sandbox: "none",
+    ...(task === "dev" ? { timeout: "24h" } : {}),
+    data: [...before, ...common, S.glob("//" + pkg.dir + "/**/*", {
+      exclude: ["dist", "build", "node_modules", ...(outputs ?? [])].map(name => "//" + pkg.dir + "/" + name + "/**"),
+    })],
+    ...(outputs ? { outDirs: outputs.map(dir => "//" + pkg.dir + "/" + dir) } : { cache: false }),
+  });
+  active.delete(key);
+  return tasks[key];
+}
 
-export const Package = S.Package({ targets: { shared, ...targets } });
+// Only restore outputs whose paths and shared inputs the project declares.
+const settings = existsSync(join(import.meta.dirname, "build.json")) ? read(".smithers/build.json") : {};
+const outputDirs: Record<string, string[]> = settings.outputs ?? {};
+const common = [S.file("//.smithers/PACKAGE.ts"), S.file("//.smithers/WORKSPACE.ts"),S.file("//bun.lock"), S.file("//package.json"), S.file("//.smithers/bun.lock"),
+  ...(settings.inputs ?? []).map((path: string) => S.glob("//" + path))];
+for (const name of ["build", "test", "lint", "dev", "doc", "doc:documenter"]) {
+  const members = packages.map(pkg => target(pkg, name));
+  tasks[name.replaceAll(":", "_")] = group(members);
+}
+
+export const Package = S.Package({ targets: tasks });
