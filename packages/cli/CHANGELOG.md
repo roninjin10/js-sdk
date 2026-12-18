@@ -1,5 +1,58 @@
 # @tinycloud/cli
 
+## 1.25.2
+
+### Patch Changes
+
+- a2bbc0f: Courier 0.13.1: rooms, invite links, watch and backups work more reliably.
+
+  Rooms and invite links: in a room with invite links, the owner records each membership change in the room's commit log before using it, and the owner and the room agent apply each other's recorded changes first, so both stay on the same epoch when they change a room at the same time. A link's lifetime is checked against when the guest was let in, and the owner accepts an admission only at a time inside the link's lifetime. A person link admits one device. A link turned off while the agent is letting a guest in finishes that admission and admits nobody after it. Join claims use an Ed25519 session key; other claims are skipped and later guests are still let in. The owner waits for the room agent from when it first sees a claim. A room holds at most 64 members, and the owner can still rename it, post in it and change its members when it is full. An agent without key packages waits for them without holding up other agents. Guest names stay distinct from "Owner" and from people already in the room, and `invite --role <human|agent>` sets how people who join by a link are listed. `room members` sets a room's agents and keeps the people who joined by link. `request` reports the room as `room`.
+
+  Watch: `verifyWebhook` is exported, matches header names in any case and tracks processed `webhook-id`s by default (`seen: false` turns this off) and forgets each one once its window has passed. Every webhook carries the `v1a` device-key signature, plus the `v1` HMAC signature when a secret is set; `--webhook-secret-file` must be readable by its owner only. `--all` wakes on every post in one profile's rooms; run one watcher per profile. `--wake exec` needs `--unguarded` and asks for no approval before a run. Watch flags work before or after the word `watch`. Grant messages say "Courier grant".
+
+  Backups: each member has one active copy. Every change is backed up before it is sent, so a profile or browser restored on another device starts from everything the previous one sent; the previous device then stops with "This workspace is open on another device. Restore here to continue." (`code: 'superseded'`, `snapshot().superseded`), and `restoreHere` brings the newest state back to it. Backups record a copy number and sequence, a backup older than one already seen is not restored, and damaged backups are reported as `corrupt-backup`. Restoring when no backup exists yet claims nothing and leaves the active copy as it is; a device taken over before any backup was written continues with its own state when restored there, and backs it up straight away. `backupWorkspace` records the vault's copy on its first backup. `backupKeyMessage(account, origin)` names the Courier site, and `deriveBackupKey` checks its key material. Backups made by the 0.13.0 CLI restore directly; web browsers sign the new site-bound key message and start a fresh site-bound backup. `close()` resolves once the last change is backed up. In the CLI, a profile moves to a new device with its `session-key.json` (and `grant.json` for owners and connected agents), guest backup approvals use the member's registered node, a profile whose backup can't be checked does not start over, and error hints name the next step for owners, guests and agents.
+
+  Details: TC-4690
+
+## 1.25.1
+
+### Patch Changes
+
+- Updated dependencies [39859e5]
+  - @tinycloud/sdk-core@3.31.1
+  - @tinycloud/node-sdk@3.31.1
+  - @tinycloud/operations@0.13.2
+
+## 1.25.0
+
+### Minor Changes
+
+- cc78bd3: Use every node an owner's location record lists for a space, and make `tinycloud node sync` target only a node you name or your local node.
+  - `@tinycloud/sdk-services`: Add `createHostHealthMemory`, `orderResourceDestinations` and `firstVerifiedDestination`. Resource routing can order the listed nodes (`orderDestinations`, reorder only, never adds a node) and report which nodes answered (`observeDestination`). A write where no listed node responded now reports `NodeNotRespondingError` instead of an empty `PartialNodeWriteError`. A KV write stops at the first accepting node only when every read-write node listed advertises `kv-host-replication-v1`; otherwise it is written to each listed node.
+  - `@tinycloud/node-sdk`: Node identity and encryption lookups try each listed node until one verifies, instead of only the first. Routed requests try nodes in sign-in latency order and skip, for 30 seconds, a node that did not respond. SQL keeps the record's order.
+  - `@tinycloud/sdk-core`: Add `verifyRegisteredOwnerNode`, which also accepts a verified v2 record that lists the node at that URL with that DID. `discoverLocalTinyCloudNode` reads the v2 record by default (`registryVersion: 1` keeps the v1 lookup). `resolveTinyCloudHosts` is deprecated in favour of `resolveRegistryResource`.
+  - `@tinycloud/node-sdk` & `@tinycloud/web-sdk`: Addressed share receive checks the owner's node with `verifyRegisteredOwnerNode`, so owners with only a v2 record are supported.
+  - `@tinycloud/cli`: `auth login --device` signs in to a node the owner's location record lists for the space when there is one (an explicit `--host` still wins). `node sync status|now` needs `--host` or a local node (`TINYCLOUD_HOST` is not used), accepts `https` or loopback `http` URLs, times out after 10 seconds, and does not follow redirects. A `TINYCLOUD_ADMIN_SECRET=<value>` line in the local node's `node.env` is accepted (and used only for the local node's own URL), kept on key rotation and passed to a spawned node.
+
+  Details: TC-503
+
+- cc78bd3: Add symmetric multi-host KV replication client support across replica stores, resource routing, and CLI inspection.
+  - `@tinycloud/replica`: Persist per-host sync cursors (`cursorsByHost`) and HLC `stamp` metadata across SQLite and IndexedDB replica stores, switch cleanly across hosts without `SOURCE_CHANGED` resets when multi-host failover is enabled, and resolve concurrent updates with deterministic `(l, c, h)` last-writer-wins stamp comparison. An unstamped change follows feed order in single-host mode; in multi-host mode a sync page that sends one for a key holding a stamped entry fails with `PROTOCOL_ERROR` and commits nothing.
+  - `@tinycloud/sdk-services` & `@tinycloud/node-sdk`: Inspect `/info` `features` for `"kv-host-replication-v1"` and `mode` to fail over KV writes to the first reachable `read-write` host instead of raising `PartialNodeWriteError`, while pinning `tinycloud.sql/*` writes strictly to a single host and preserving legacy fanout when replication is not advertised.
+  - `@tinycloud/cli`: Add `tinycloud node sync status [--space <space>] [--json]` and `tinycloud node sync now --space <space> [--json]` subcommands backed by `/admin/replication/status` and `/admin/replication/sync/<space>`.
+
+  Details: TC-503
+
+### Patch Changes
+
+- Updated dependencies [cc78bd3]
+- Updated dependencies [cc78bd3]
+- Updated dependencies [f7ac521]
+  - @tinycloud/sdk-services@3.31.0
+  - @tinycloud/sdk-core@3.31.0
+  - @tinycloud/node-sdk@3.31.0
+  - @tinycloud/operations@0.13.1
+
 ## 1.24.0
 
 ### Minor Changes
