@@ -26,6 +26,7 @@
     "tests/*"
   ],
   "scripts": {
+    "smithers": "bunx --ignore-scripts --package=@smthrs/build-cli@1.0.0-rc.23 smithers-build",
     "build": "turbo build",
     "build:release": "turbo build",
     "dev": "turbo dev",
