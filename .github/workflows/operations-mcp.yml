@@ -4,7 +4,7 @@ on:
   pull_request:
   merge_group:
   push:
-    branches: [master]
+    branches: [smithers-conformance-1219-parallel]
 
 concurrency:
   group: operations-mcp-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -17,6 +17,7 @@ concurrency:
 #   conformance-core   Phala deploy env regression, scanners, share unit tests,
 #                      focused conformance/concurrency tests, the three isolated
 #                      regressions, generated-file/ledger/release-pin/pack checks.
+#   conformance-http   MCP HTTP end-to-end tests on an independent runner.
 #   conformance-unit   The CLI, bootstrap, server, MCP OAuth and tests/cli unit
 #                      loop, sharded by file index across the matrix. Every file
 #                      runs in exactly one shard.
@@ -89,7 +90,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test tests/operations-mcp-conformance/conformance.test.ts
           bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/operations/src/legacy-cli-concurrency.test.ts
           bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/node-sdk/src/TinyCloudNode.accountRegistrySync.test.ts
-          bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/mcp/src/results.test.ts packages/mcp/src/tools.test.ts packages/mcp/src/stdio.test.ts packages/mcp/src/http.test.ts packages/mcp/src/remote-store.test.ts packages/mcp/src/http.e2e.test.ts
+          bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/mcp/src/results.test.ts packages/mcp/src/tools.test.ts packages/mcp/src/stdio.test.ts packages/mcp/src/http.test.ts packages/mcp/src/remote-store.test.ts
           bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/cli/src/commands/share.test.ts
           bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/cli/src/commands/share-email.test.ts
           bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/cli/src/share/adapters-invite-approval.test.ts
@@ -158,6 +159,17 @@ jobs:
             ~/.cargo/git
             target
           key: cargo-${{ runner.os }}-${{ steps.setup.outputs.rust-version }}-${{ github.workflow }}-conformance-${{ hashFiles('Cargo.lock') }}
+
+  conformance-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/conformance-setup
+      - name: Run MCP HTTP end-to-end suite in its own disposable home
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/run-private-tests.sh" bun test packages/mcp/src/http.e2e.test.ts
 
   conformance-unit:
     name: conformance-unit (shard ${{ matrix.shard }})
@@ -300,19 +312,21 @@ jobs:
   conformance:
     name: conformance
     if: always()
-    needs: [conformance-core, conformance-unit]
+    needs: [conformance-core, conformance-unit, conformance-http]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Require every conformance job to succeed
         env:
+          HTTP_RESULT: ${{ needs.conformance-http.result }}
           CORE_RESULT: ${{ needs.conformance-core.result }}
           UNIT_RESULT: ${{ needs.conformance-unit.result }}
         run: |
+          echo "conformance-http: $HTTP_RESULT"
           echo "conformance-core: $CORE_RESULT"
           echo "conformance-unit: $UNIT_RESULT"
-          if [ "$CORE_RESULT" != "success" ] || [ "$UNIT_RESULT" != "success" ]; then
+          if [ "$HTTP_RESULT" != "success" ] || [ "$CORE_RESULT" != "success" ] || [ "$UNIT_RESULT" != "success" ]; then
             echo "::error title=conformance::a conformance job did not succeed"
             exit 1
           fi
