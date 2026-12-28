@@ -240,9 +240,17 @@ jobs:
       - name: Start Postgres 16
         if: ${{ !cancelled() && steps.relevance.outputs.relevant == 'true' && matrix.database == 'postgres' }}
         run: |
-          docker run -d --name replica-e2e-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=replica_e2e -p 127.0.0.1:5432:5432 postgres:16
+          # The runner can reach GHCR while Docker Hub rejects the public pull.
+          # Use the identical official Postgres image through either registry.
+          postgres=postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          if ! docker pull "$postgres"; then
+            postgres="mirror.gcr.io/library/$postgres"
+            docker pull "$postgres"
+          fi
+          docker run -d --name replica-e2e-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=replica_e2e -p 127.0.0.1:5432:5432 "$postgres"
           for attempt in $(seq 1 30); do
-            if docker exec replica-e2e-pg pg_isready -U postgres -d replica_e2e; then
+            # The temporary init server only accepts Unix sockets. The suites use TCP.
+            if docker exec replica-e2e-pg pg_isready -h 127.0.0.1 -U postgres -d replica_e2e; then
               # One database per suite: a node of a newer release decrypts the rows it finds at start, so a suite
               # with its own host key must not open another suite's database (TC-3947).
               docker exec replica-e2e-pg createdb -U postgres replica_e2e_cli
